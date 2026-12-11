@@ -48,7 +48,7 @@ DEFAULT_HOST = (
 )
 HOST = os.environ.get("HOST", DEFAULT_HOST)
 PORT = int(os.environ.get("PORT", "8000"))
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or "admin123"
 SESSION_COOKIE_NAME = "explore_admin_session"
 SESSION_TTL_SECONDS = 60 * 60 * 12  # 12 hours
 

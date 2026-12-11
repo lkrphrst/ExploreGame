@@ -609,6 +609,16 @@
 (function(){
   var wrap = document.getElementById("explore-game-wrap");
   var frame = document.getElementById("explore-game-frame");
+  if (frame && window.location.search) {
+    try {
+      var pageParams = new URLSearchParams(window.location.search);
+      var target = new URL(frame.src);
+      ["route", "demo", "session"].forEach(function(k) {
+        if (pageParams.has(k)) target.searchParams.set(k, pageParams.get(k));
+      });
+      if (target.toString() !== frame.src) frame.src = target.toString();
+    } catch (err) {}
+  }
   function setFs(on) {
     wrap.classList.toggle("explore-fs", on);
     document.documentElement.style.overflow = on ? "hidden" : "";
