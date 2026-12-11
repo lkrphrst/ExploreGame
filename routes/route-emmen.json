@@ -1,0 +1,55 @@
+{
+  "title": "City Discovery Walk",
+  "description": "Follow the map to each GPS checkpoint. When you arrive inside the marked zone, an exercise will unlock. Complete it to reveal your next destination.",
+  "completionMessage": "Great job! You visited every checkpoint and completed the route.",
+  "checkpoints": [
+    {
+      "id": "cp-mxj30wy1-nfhe",
+      "title": "AdEvents",
+      "exercise": "Welcome to the start of this hunt. Complete this exercise and tap Complete to continue.",
+      "lat": 52.783792,
+      "lng": 6.90171,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj31lol-xpvt",
+      "title": "Spoorweg overgang",
+      "exercise": "You reached Stop 2. Complete this exercise and tap Complete to continue.",
+      "lat": 52.789339,
+      "lng": 6.899854,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj32kn3-d7bg",
+      "title": "Ingang dierentuin",
+      "exercise": "You reached Stop 3. Complete this exercise and tap Complete to continue.",
+      "lat": 52.786971,
+      "lng": 6.896807,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj32wnn-rjxf",
+      "title": "Stadstheater",
+      "exercise": "You reached Stop 4. Complete this exercise and tap Complete to continue.",
+      "lat": 52.784017,
+      "lng": 6.899653,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj333eu-jmgr",
+      "title": "Spoorweg overgang",
+      "exercise": "You reached Stop 5. Complete this exercise and tap Complete to continue.",
+      "lat": 52.781903,
+      "lng": 6.901372,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj33buc-dkzz",
+      "title": "Anna, Kevin & Melle",
+      "exercise": "You reached Stop 6. Complete this exercise and tap Complete to continue.",
+      "lat": 52.783774,
+      "lng": 6.902756,
+      "radius": 30
+    }
+  ]
+}

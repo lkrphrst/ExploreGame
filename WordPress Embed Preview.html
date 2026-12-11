@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WordPress Embed Preview — GPS Explore Game</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      background: #f6f7f8;
+      color: #1e293b;
+    }
+    .wp-header {
+      background: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 18px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .wp-brand {
+      font-weight: 800;
+      font-size: 1.05rem;
+    }
+    .wp-notice {
+      font-size: 0.82rem;
+      background: #eff6ff;
+      color: #1d4ed8;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .wp-container {
+      max-width: 860px;
+      margin: 36px auto;
+      padding: 0 20px 60px;
+    }
+    .wp-title {
+      font-size: 2rem;
+      margin: 0 0 12px;
+    }
+    .wp-intro {
+      font-size: 1.08rem;
+      line-height: 1.65;
+      color: #475569;
+      margin: 0 0 24px;
+    }
+    .mode-switch {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .mode-btn {
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #0f172a;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: #2563eb;
+      color: #ffffff;
+      border-color: #2563eb;
+    }
+    .embed-wrap {
+      position: relative;
+      width: 100%;
+    }
+    .embed-wrap.explore-fs {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100dvh !important;
+      z-index: 999999 !important;
+      background: #0f172a !important;
+    }
+    .embed-wrap.explore-fs .embed-frame {
+      width: 100% !important;
+      height: 100% !important;
+      min-height: 100% !important;
+      border: 0 !important;
+      border-radius: 0 !important;
+    }
+    .embed-frame {
+      width: 100%;
+      height: 75vh;
+      min-height: 540px;
+      border: 1px solid #cbd5e1;
+      border-radius: 16px;
+      background: #ffffff;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+    }
+    .wp-footer {
+      margin-top: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 0.85rem;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <header class="wp-header">
+    <div class="wp-brand">My WordPress Site (Local Preview)</div>
+    <div class="wp-notice">Make sure "Start Explore Game.command" is running first</div>
+  </header>
+
+  <main class="wp-container">
+    <h1 class="wp-title">Interactive City Walk</h1>
+    <p class="wp-intro">
+      This mock page simulates how your GPS web app looks embedded inside a regular WordPress Custom HTML block.
+    </p>
+
+    <div class="mode-switch">
+      <button id="btn-demo" class="mode-btn active" type="button">Test Mode (Click map to walk)</button>
+      <button id="btn-live" class="mode-btn" type="button">Real User View (Live GPS only)</button>
+    </div>
+
+    <div id="explore-game-wrap" class="embed-wrap">
+      <iframe
+        id="game-iframe"
+        class="embed-frame"
+        src="http://127.0.0.1:8000/?demo=1"
+        allow="geolocation; fullscreen"
+        allowfullscreen
+        title="GPS Explore Route"
+      ></iframe>
+    </div>
+
+    <p class="wp-footer">
+      Notice that no admin controls appear anywhere inside the embedded player.
+    </p>
+  </main>
+
+  <script>
+    const wrap = document.getElementById("explore-game-wrap");
+    const frame = document.getElementById("game-iframe");
+    const btnDemo = document.getElementById("btn-demo");
+    const btnLive = document.getElementById("btn-live");
+
+    btnDemo.addEventListener("click", () => {
+      frame.src = "http://127.0.0.1:8000/?demo=1";
+      btnDemo.classList.add("active");
+      btnLive.classList.remove("active");
+    });
+
+    btnLive.addEventListener("click", () => {
+      frame.src = "http://127.0.0.1:8000/";
+      btnLive.classList.add("active");
+      btnDemo.classList.remove("active");
+    });
+
+    function setFs(on) {
+      wrap.classList.toggle("explore-fs", on);
+      document.documentElement.style.overflow = on ? "hidden" : "";
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage({ type: "explore-fullscreen-state", active: on }, "*");
+      }
+    }
+
+    window.addEventListener("message", (e) => {
+      if (!e.data || e.data.type !== "explore-toggle-fullscreen") return;
+      if (frame && e.source !== frame.contentWindow) return;
+      setFs(typeof e.data.active === "boolean" ? e.data.active : !wrap.classList.contains("explore-fs"));
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && wrap.classList.contains("explore-fs")) setFs(false);
+    });
+  </script>
+</body>
+</html>

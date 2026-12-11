@@ -1,0 +1,39 @@
+{
+  "title": "City Discovery Walk",
+  "description": "Follow the map to each GPS checkpoint. When you arrive inside the marked zone, an exercise will unlock. Complete it to reveal your next destination.",
+  "completionMessage": "Great job! You visited every checkpoint and completed the route.",
+  "checkpoints": [
+    {
+      "id": "cp-mxj2su8n-k6kg",
+      "title": "Bij de brug",
+      "exercise": "You reached Stop 1. Complete this exercise and tap Complete to continue.",
+      "lat": 52.085875,
+      "lng": 5.053378,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj2tjit-iksd",
+      "title": "Voor het winkelcentrum",
+      "exercise": "You reached Stop 2. Complete this exercise and tap Complete to continue.",
+      "lat": 52.087081,
+      "lng": 5.053582,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj2trwe-9569",
+      "title": "Bij het bankje",
+      "exercise": "You reached Stop 3. Complete this exercise and tap Complete to continue.",
+      "lat": 52.087213,
+      "lng": 5.052112,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj2tvb2-19on",
+      "title": "Bij het voetbalveld",
+      "exercise": "You reached Stop 4. Complete this exercise and tap Complete to continue.",
+      "lat": 52.085849,
+      "lng": 5.051908,
+      "radius": 30
+    }
+  ]
+}

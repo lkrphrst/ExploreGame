@@ -1,0 +1,47 @@
+{
+  "title": "Kleine Test Route Emmen",
+  "description": "Follow the map to each GPS checkpoint. When you arrive inside the marked zone, an exercise will unlock. Complete it to reveal your next destination.",
+  "completionMessage": "Great job! You visited every checkpoint and completed the route.",
+  "checkpoints": [
+    {
+      "id": "cp-mxj3dxnk-1gn8",
+      "title": "AdEvents",
+      "exercise": "You reached Stop 1. Complete this exercise and tap Complete to continue.",
+      "lat": 52.783847,
+      "lng": 6.901748,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj3e4jr-3znp",
+      "title": "Stop 2",
+      "exercise": "You reached Stop 2. Complete this exercise and tap Complete to continue.",
+      "lat": 52.784405,
+      "lng": 6.903641,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj3ebvz-aj5r",
+      "title": "Stop 3",
+      "exercise": "You reached Stop 3. Complete this exercise and tap Complete to continue.",
+      "lat": 52.783211,
+      "lng": 6.904741,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj3efo8-p2ci",
+      "title": "Stop 4",
+      "exercise": "You reached Stop 4. Complete this exercise and tap Complete to continue.",
+      "lat": 52.782387,
+      "lng": 6.903834,
+      "radius": 30
+    },
+    {
+      "id": "cp-mxj3ek2g-kipd",
+      "title": "AdEvents (eind)",
+      "exercise": "You reached Stop 5. Complete this exercise and tap Complete to continue.",
+      "lat": 52.783843,
+      "lng": 6.901742,
+      "radius": 30
+    }
+  ]
+}
