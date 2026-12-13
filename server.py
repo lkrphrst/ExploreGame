@@ -159,7 +159,7 @@ def atomic_write_json(target: Path, payload: dict) -> None:
         raise
 
 
-def list_routes_summary() -> dict:
+def list_routes_summary(published_only: bool = False) -> dict:
     ids = list_route_ids()
     default_id = get_default_route_id()
     summaries = []
@@ -167,18 +167,23 @@ def list_routes_summary() -> dict:
         fpath = get_route_file(rid)
         title = rid
         cp_count = 0
+        published = False
         try:
             data = json.loads(fpath.read_text(encoding="utf-8"))
             title = str(data.get("title") or rid)
             cp_count = len(data.get("checkpoints") or [])
+            published = bool(data.get("published", False))
         except Exception:
             pass
+        if published_only and not published:
+            continue
         summaries.append(
             {
                 "id": rid,
                 "title": title,
                 "checkpointCount": cp_count,
                 "isDefault": rid == default_id,
+                "published": published,
             }
         )
     return {"defaultRoute": default_id, "routes": summaries}
@@ -193,6 +198,7 @@ def load_route(route_id: str = "") -> dict:
     with fpath.open("r", encoding="utf-8") as f:
         data = json.load(f)
     data["id"] = rid
+    data["published"] = bool(data.get("published", False))
     return data
 
 
@@ -271,7 +277,7 @@ def validate_and_normalize_route(payload: dict) -> dict:
         media_url = validate_media_url(cp.get("mediaUrl", ""))
         if not media_url:
             media_type = "none"
-        elif exercise_type == "location":
+        elif media_type == "none":
             media_type = "image"
 
         normalized_cp = {
@@ -328,10 +334,15 @@ def validate_and_normalize_route(payload: dict) -> dict:
 
         checkpoints.append(normalized_cp)
 
+    published = bool(payload.get("published", False))
+    if published and len(checkpoints) == 0:
+        raise ValueError("Add at least 1 checkpoint before publishing this route to checkout.")
+
     return {
         "title": title,
         "description": description,
         "completionMessage": completion_message or "Route voltooid!",
+        "published": published,
         "checkpoints": checkpoints,
     }
 
@@ -467,9 +478,11 @@ class ExploreHandler(BaseHTTPRequestHandler):
         # --- Public APIs ---
         if path == "/api/routes":
             try:
+                qs = parse_qs(parsed.query)
+                pub_only = (qs.get("published", [""])[0] or "").lower() in ("1", "true")
                 self._send_json(
                     200,
-                    list_routes_summary(),
+                    list_routes_summary(published_only=pub_only),
                     extra_headers=[("Access-Control-Allow-Origin", "*")],
                 )
             except Exception as exc:

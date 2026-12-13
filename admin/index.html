@@ -62,14 +62,22 @@
         <section class="panel-section route-switcher-section">
           <div class="section-header-row">
             <h2 class="section-heading">Active Route File</h2>
-            <span id="default-route-badge" class="default-badge hidden">Default</span>
+            <span id="publish-status-badge" class="publish-badge draft">Draft</span>
           </div>
           <div class="route-select-row">
             <select id="admin-route-select" class="route-select" aria-label="Select route file"></select>
             <button id="btn-new-route" class="btn btn-sm btn-secondary" type="button">+ New</button>
           </div>
+          <div class="publish-toggle-row">
+            <label class="publish-switch-label">
+              <input id="route-published" type="checkbox" />
+              <span class="publish-switch-text">
+                <strong>Available in Checkout</strong>
+                <small id="publish-help-text">Draft — hidden from buyers until ready</small>
+              </span>
+            </label>
+          </div>
           <div class="route-file-actions">
-            <button id="btn-set-default-route" class="btn btn-sm btn-secondary" type="button">Set as Default</button>
             <button id="btn-delete-route" class="btn btn-sm btn-danger-ghost" type="button">Delete Route</button>
           </div>
         </section>
@@ -114,118 +122,166 @@
             <button id="btn-delete-selected" class="btn btn-sm btn-danger-ghost" type="button">Delete</button>
           </div>
           <div class="form-stack">
+            <!-- 1. Title -->
             <label class="field">
               <span>Checkpoint Title</span>
               <input id="cp-title" type="text" maxlength="160" placeholder="e.g. Main Fountain" />
             </label>
 
-            <label class="field">
-              <span>Exercise Type</span>
-              <select id="cp-exercise-type" class="route-select">
-                <option value="text">Text Exercise (Default)</option>
-                <option value="multiple_choice">Multiple Choice Question</option>
-                <option value="picture">Picture Challenge</option>
-                <option value="audio">Audio Challenge</option>
-                <option value="location">Location Challenge (Find Photo Spot)</option>
-              </select>
-            </label>
-
-            <label class="field">
-              <span id="cp-exercise-label">Exercise Prompt (shown on arrival)</span>
-              <textarea id="cp-exercise" rows="3" placeholder="Describe the task users complete when they arrive..."></textarea>
-            </label>
-
-            <!-- Media Attachment Panel (Multiple Choice, Picture, Audio, Location) -->
-            <div id="cp-media-panel" class="sub-panel hidden">
-              <div class="sub-panel-title" id="cp-media-heading">Media Attachment</div>
-
-              <label id="cp-media-type-wrap" class="field">
-                <span>Attachment Type</span>
-                <select id="cp-media-type" class="route-select">
-                  <option value="none">None</option>
-                  <option value="image">Image</option>
-                  <option value="audio">Audio</option>
-                </select>
-              </label>
-
-              <div id="cp-media-input-wrap" class="form-stack">
-                <label class="field">
-                  <span id="cp-media-url-label">Image or Audio URL</span>
-                  <input id="cp-media-url" type="url" placeholder="https://... or upload a file below" />
-                </label>
-                <div class="media-actions-row">
-                  <label class="btn btn-sm btn-secondary file-btn">
-                    <span id="cp-media-upload-label">Upload File</span>
-                    <input id="cp-media-file" type="file" accept="image/*,audio/*" hidden />
-                  </label>
-                  <button id="btn-clear-media" class="btn btn-sm btn-ghost hidden" type="button">Remove</button>
-                  <span id="cp-media-status" class="media-status"></span>
-                </div>
-                <div id="cp-media-preview" class="media-preview hidden"></div>
-                <p class="field-hint">Tip: You can upload a file or paste a URL from your WordPress Media Library.</p>
+            <!-- 2. Trigger Radius -->
+            <div class="field">
+              <div class="field-label-row">
+                <span class="label-with-tip">
+                  <span>Trigger Radius (meters)</span>
+                  <span class="help-tip">
+                    <button type="button" class="help-tip-btn" aria-label="Trigger radius guidelines">?</button>
+                    <span class="help-tip-box" role="tooltip">
+                      <strong>Trigger Radius</strong><br />
+                      <em>Standaard:</em> 25 m<br />
+                      <em>Tip:</em> 30–35 m in smalle winkelstraten (GPS-drift), 20–25 m op open pleinen.
+                    </span>
+                  </span>
+                </span>
+                <strong id="cp-radius-display">25 m</strong>
+              </div>
+              <div class="radius-controls">
+                <input id="cp-radius-range" type="range" min="10" max="200" step="5" value="25" />
+                <input id="cp-radius-number" type="number" min="5" max="5000" step="5" value="25" />
               </div>
             </div>
 
-            <!-- Multiple Choice Options Panel -->
-            <div id="cp-mc-panel" class="sub-panel hidden">
-              <div class="section-header-row" style="margin-bottom:8px;">
-                <span class="sub-panel-title" style="margin:0;">Answer Options (select correct)</span>
-                <button id="btn-add-mc-option" class="btn btn-sm btn-secondary" type="button">+ Add Option</button>
-              </div>
-              <div id="mc-options-list" class="mc-options-list"></div>
-            </div>
-
-            <!-- Location Challenge Target Spot Panel -->
-            <div id="cp-location-panel" class="sub-panel hidden">
-              <div class="section-header-row" style="margin-bottom:8px;">
-                <span class="sub-panel-title" style="margin:0;">Photo Spot Location</span>
-                <button id="btn-pick-photo-spot" class="btn btn-sm btn-secondary" type="button">Pick Spot on Map</button>
-              </div>
-              <p class="field-hint" style="margin:0 0 8px;">
-                Users must get within the radius below of where the reference photo was taken (shown as a purple pin on the map).
-              </p>
-              <div class="field-row">
-                <label class="field">
-                  <span>Spot Latitude</span>
-                  <input id="cp-target-lat" type="number" step="0.000001" min="-90" max="90" />
-                </label>
-                <label class="field">
-                  <span>Spot Longitude</span>
-                  <input id="cp-target-lng" type="number" step="0.000001" min="-180" max="180" />
-                </label>
-              </div>
-              <label class="field" style="margin-top:8px;">
+            <!-- 3. Exercise Type + Nested Exercise Configuration -->
+            <div class="exercise-group">
+              <div class="field">
                 <div class="field-label-row">
-                  <span>Photo Spot Accuracy Radius (meters)</span>
-                  <strong id="cp-target-radius-display">10 m</strong>
+                  <label for="cp-exercise-type" class="label-with-tip">
+                    <span>Exercise Type</span>
+                  </label>
+                  <span class="help-tip help-tip-right">
+                    <button type="button" class="help-tip-btn" aria-label="Exercise guidelines">?</button>
+                    <span id="cp-exercise-tip-box" class="help-tip-box" role="tooltip"></span>
+                  </span>
                 </div>
-                <input id="cp-target-radius" type="number" min="3" max="500" step="1" value="10" />
-              </label>
+                <select id="cp-exercise-type" class="route-select">
+                  <option value="text">Text Exercise</option>
+                  <option value="multiple_choice">Multiple Choice Question</option>
+                  <option value="picture">Picture Challenge</option>
+                  <option value="audio">Audio Challenge</option>
+                  <option value="location">Location Challenge</option>
+                </select>
+              </div>
+
+              <div class="exercise-nested-box">
+                <!-- 3a. Text -->
+                <label class="field">
+                  <span id="cp-exercise-label">Exercise Prompt (shown on arrival)</span>
+                  <textarea id="cp-exercise" rows="3" placeholder="Describe the task users complete when they arrive..."></textarea>
+                </label>
+
+                <!-- 3b. Additional Media -->
+                <div id="cp-media-panel" class="nested-sub-panel hidden">
+                  <div class="sub-panel-title" id="cp-media-heading">Additional Media</div>
+
+                  <label id="cp-media-type-wrap" class="field">
+                    <span>Media Type</span>
+                    <select id="cp-media-type" class="route-select">
+                      <option value="none">None</option>
+                      <option value="image">Image</option>
+                      <option value="audio">Audio</option>
+                    </select>
+                  </label>
+
+                  <div id="cp-media-input-wrap" class="form-stack">
+                    <label class="field">
+                      <span id="cp-media-url-label">Image or Audio URL</span>
+                      <input id="cp-media-url" type="url" placeholder="https://... or upload a file below" />
+                    </label>
+                    <div class="media-actions-row">
+                      <label class="btn btn-sm btn-secondary file-btn">
+                        <span id="cp-media-upload-label">Upload File</span>
+                        <input id="cp-media-file" type="file" accept="image/*,audio/*" hidden />
+                      </label>
+                      <button id="btn-clear-media" class="btn btn-sm btn-ghost hidden" type="button">Remove</button>
+                      <span id="cp-media-status" class="media-status"></span>
+                    </div>
+                    <div id="cp-media-preview" class="media-preview hidden"></div>
+                    <p class="field-hint">Tip: Upload a file locally (commit <code>media/</code>) or paste a WordPress Media Library URL.</p>
+                  </div>
+                </div>
+
+                <!-- 3c. Options / Verification Settings -->
+                <div id="cp-mc-panel" class="nested-sub-panel hidden">
+                  <div class="section-header-row" style="margin-bottom:4px;">
+                    <span class="sub-panel-title" style="margin:0;">Answer Options (select correct)</span>
+                    <button id="btn-add-mc-option" class="btn btn-sm btn-secondary" type="button">+ Add Option</button>
+                  </div>
+                  <div id="mc-options-list" class="mc-options-list"></div>
+                </div>
+
+                <div id="cp-location-panel" class="nested-sub-panel hidden">
+                  <div class="section-header-row" style="margin-bottom:4px;">
+                    <span class="sub-panel-title" style="margin:0;">Target Location</span>
+                    <button id="btn-pick-photo-spot" class="btn btn-sm btn-secondary" type="button">Pick Target on Map</button>
+                  </div>
+                  <p class="field-hint">
+                    Drag the purple 🎯 pin or click <strong>Pick Target on Map</strong>. Players use the warm/cold radar to reach this spot.
+                  </p>
+                  <div class="field-row hidden">
+                    <label class="field">
+                      <span>Target Latitude</span>
+                      <input id="cp-target-lat" type="number" step="0.000001" min="-90" max="90" />
+                    </label>
+                    <label class="field">
+                      <span>Target Longitude</span>
+                      <input id="cp-target-lng" type="number" step="0.000001" min="-180" max="180" />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <div class="field-label-row">
+                      <span>Target Accuracy Radius (meters)</span>
+                      <strong id="cp-target-radius-display">10 m</strong>
+                    </div>
+                    <input id="cp-target-radius" type="number" min="3" max="500" step="1" value="10" />
+                  </label>
+                </div>
+              </div>
             </div>
 
-            <!-- Timed Challenge Toggle (available for non-text exercise types) -->
+            <!-- 4. Enable Timed Challenge -->
             <div id="cp-timed-panel" class="sub-panel timed-panel hidden">
-              <label class="checkbox-row">
-                <input id="cp-timed" type="checkbox" />
-                <span><strong>Enable Timed Challenge</strong> (faster completion awards bonus points)</span>
-              </label>
+              <div class="field-label-row">
+                <label class="checkbox-row">
+                  <input id="cp-timed" type="checkbox" />
+                  <span><strong>Enable Timed Challenge</strong></span>
+                </label>
+                <span class="help-tip help-tip-right help-tip-above">
+                  <button type="button" class="help-tip-btn" aria-label="Timed challenge guidelines">?</button>
+                  <span class="help-tip-box" role="tooltip">
+                    <strong>Timed Challenge</strong><br />
+                    <em>Richtlijn:</em> 30–40% van de punten (3–5× op 12)<br />
+                    <em>Tijd:</em> Meerkeuze 45–90s · Foto 90–120s · Audio 60–90s<br />
+                    <em>Tip:</em> Geef ruim tijd om voor te lezen; bij Locatie meestal uit.
+                  </span>
+                </span>
+              </div>
               <div id="cp-timed-settings" class="timed-settings hidden">
                 <label class="field">
                   <span>Time Limit (seconds)</span>
                   <div class="timed-input-row">
                     <input id="cp-time-limit" type="number" min="5" max="3600" step="5" value="60" />
                     <div class="preset-pills">
-                      <button type="button" class="mini-pill" data-seconds="30">30s</button>
+                      <button type="button" class="mini-pill" data-seconds="45">45s</button>
                       <button type="button" class="mini-pill" data-seconds="60">60s</button>
+                      <button type="button" class="mini-pill" data-seconds="90">90s</button>
                       <button type="button" class="mini-pill" data-seconds="120">2m</button>
-                      <button type="button" class="mini-pill" data-seconds="300">5m</button>
                     </div>
                   </div>
                 </label>
               </div>
             </div>
 
-            <div class="field-row">
+            <!-- Hidden coordinate inputs (managed visually via map drag/click) -->
+            <div class="field-row hidden">
               <label class="field">
                 <span>Checkpoint Latitude</span>
                 <input id="cp-lat" type="number" step="0.000001" min="-90" max="90" />
@@ -235,16 +291,6 @@
                 <input id="cp-lng" type="number" step="0.000001" min="-180" max="180" />
               </label>
             </div>
-            <label class="field">
-              <div class="field-label-row">
-                <span>Trigger Radius (meters)</span>
-                <strong id="cp-radius-display">25 m</strong>
-              </div>
-              <div class="radius-controls">
-                <input id="cp-radius-range" type="range" min="10" max="200" step="5" value="25" />
-                <input id="cp-radius-number" type="number" min="5" max="5000" step="5" value="25" />
-              </div>
-            </label>
           </div>
         </section>
       </aside>
@@ -265,10 +311,61 @@
           </div>
         </div>
         <div id="admin-map" class="admin-map"></div>
+
+        <!-- Floating Route Health & Rhythm Widget (top-right over map) -->
+        <aside id="route-health-section" class="health-floating-card" aria-label="Route Health and Rhythm">
+          <details open>
+            <summary class="health-floating-summary">
+              <span class="section-heading">Route Health &amp; Rhythm</span>
+              <span id="health-summary-pill" class="health-summary-pill">0 stops</span>
+            </summary>
+            <div class="health-body">
+              <div class="health-metrics-grid">
+                <div id="metric-distance" class="metric-tile">
+                  <span class="metric-label">Est. Walk</span>
+                  <strong id="metric-distance-val">0.0 km</strong>
+                  <span id="metric-distance-sub" class="metric-sub">Target 2–3 km</span>
+                </div>
+                <div id="metric-duration" class="metric-tile">
+                  <span class="metric-label">Est. Time</span>
+                  <strong id="metric-duration-val">0m</strong>
+                  <span id="metric-duration-sub" class="metric-sub">Max 2h</span>
+                </div>
+                <div id="metric-stops" class="metric-tile">
+                  <span class="metric-label">Stops</span>
+                  <strong id="metric-stops-val">0</strong>
+                  <span id="metric-stops-sub" class="metric-sub">Ideal 10–14</span>
+                </div>
+              </div>
+              <div id="health-mix-row" class="health-mix-row"></div>
+              <ul id="health-tips-list" class="health-tips-list"></ul>
+            </div>
+          </details>
+        </aside>
+
         <div id="map-hint" class="map-hint">
           Click anywhere on the map to place a new GPS checkpoint. Drag pins to fine-tune positions.
         </div>
       </section>
+    </div>
+
+    <!-- Publish Confirmation Modal -->
+    <div id="modal-publish-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="publish-modal-title">
+      <div class="modal-card modal-card-sm">
+        <div class="modal-header">
+          <h2 id="publish-modal-title">Publish Route to Checkout?</h2>
+          <button id="btn-cancel-publish-x" class="btn btn-sm btn-ghost" type="button">Close</button>
+        </div>
+        <p class="modal-desc">
+          Publishing <strong id="publish-confirm-route-name"></strong> will save your changes and make this route available for customers on the checkout page.
+        </p>
+        <div id="publish-confirm-summary" class="publish-confirm-summary"></div>
+        <ul id="publish-confirm-warnings" class="health-tips-list"></ul>
+        <div class="modal-actions modal-actions-row">
+          <button id="btn-cancel-publish" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="btn-confirm-publish" class="btn btn-success" type="button">Confirm &amp; Publish</button>
+        </div>
+      </div>
     </div>
 
     <!-- WordPress Embed Code Modal -->

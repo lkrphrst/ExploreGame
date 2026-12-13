@@ -7,17 +7,33 @@
     multiple_choice: "Multiple Choice",
     picture: "Picture",
     audio: "Audio",
-    location: "Location (10m)",
+    location: "Location",
+  };
+
+  const EXERCISE_TYPE_TIPS = {
+    text:
+      "<strong>Text Exercise</strong><br /><em>Richtlijn:</em> 1× per route · Timer: uit<br /><em>Inhoud:</em> Kort lokaal feitje of korte energieke actie (max. 3–4 zinnen).<br /><em>Tip:</em> Moet los van de volgorde werken in een lus.",
+    multiple_choice:
+      "<strong>Multiple Choice</strong><br /><em>Richtlijn:</em> 3–4× per route · Timer: 45–90s (audio +45s)<br /><em>Inhoud:</em> 3–4 opties die ter plekke zichtbaar of af te leiden zijn (niet te Googlen).<br /><em>Tip:</em> Sterk in combi met ingezoomde foto of korte audio (15–30s).",
+    picture:
+      "<strong>Picture Challenge</strong><br /><em>Richtlijn:</em> 3–4× per route · Timer: 90–120s (optioneel)<br /><em>Inhoud:</em> Groepsfoto of selfie met het team in beeld voor de 2×2 eindcollage.<br /><em>Tip:</em> Laat een voorbijganger de foto maken of geef een concrete pose mee.",
+    audio:
+      "<strong>Audio Challenge</strong><br /><em>Richtlijn:</em> 1–2× per route · Timer: 60–90s (optioneel)<br /><em>Inhoud:</em> Korte energieke opname (bijv. straat-jingle) of simpel NL trefwoord.<br /><em>Tip:</em> Kies een rustige plek zonder zwaar verkeer.",
+    location:
+      "<strong>Location Challenge</strong><br /><em>Richtlijn:</em> 2× per route (max. 3×) · Timer: meestal uit<br /><em>Inhoud:</em> Verborgen 10m-doelplek met foto, tekstraadsel of audio-aanwijzing.<br /><em>Tip:</em> Zet de paarse 🎯 pin op 30–120 m in open lucht (goede GPS).",
   };
 
   const state = {
     routesSummary: [],
     defaultRouteId: "",
     currentRouteId: "",
+    savedPublished: false,
+    latestHealthSnapshot: null,
     route: {
       title: "",
       description: "",
       completionMessage: "",
+      published: false,
       checkpoints: [],
     },
     selectedIndex: -1,
@@ -45,9 +61,22 @@
     btnExportJson: document.getElementById("btn-export-json"),
     inputImportJson: document.getElementById("input-import-json"),
     adminRouteSelect: document.getElementById("admin-route-select"),
-    defaultRouteBadge: document.getElementById("default-route-badge"),
+    publishStatusBadge: document.getElementById("publish-status-badge"),
+    routePublished: document.getElementById("route-published"),
+    publishHelpText: document.getElementById("publish-help-text"),
+    healthSummaryPill: document.getElementById("health-summary-pill"),
+    metricDistance: document.getElementById("metric-distance"),
+    metricDistanceVal: document.getElementById("metric-distance-val"),
+    metricDistanceSub: document.getElementById("metric-distance-sub"),
+    metricDuration: document.getElementById("metric-duration"),
+    metricDurationVal: document.getElementById("metric-duration-val"),
+    metricDurationSub: document.getElementById("metric-duration-sub"),
+    metricStops: document.getElementById("metric-stops"),
+    metricStopsVal: document.getElementById("metric-stops-val"),
+    metricStopsSub: document.getElementById("metric-stops-sub"),
+    healthMixRow: document.getElementById("health-mix-row"),
+    healthTipsList: document.getElementById("health-tips-list"),
     btnNewRoute: document.getElementById("btn-new-route"),
-    btnSetDefaultRoute: document.getElementById("btn-set-default-route"),
     btnDeleteRoute: document.getElementById("btn-delete-route"),
     routeTitle: document.getElementById("route-title"),
     routeDescription: document.getElementById("route-description"),
@@ -61,6 +90,7 @@
     btnDeleteSelected: document.getElementById("btn-delete-selected"),
     cpTitle: document.getElementById("cp-title"),
     cpExerciseType: document.getElementById("cp-exercise-type"),
+    cpExerciseTipBox: document.getElementById("cp-exercise-tip-box"),
     cpExerciseLabel: document.getElementById("cp-exercise-label"),
     cpExercise: document.getElementById("cp-exercise"),
     cpMediaPanel: document.getElementById("cp-media-panel"),
@@ -110,6 +140,13 @@
     btnEmbedSimple: document.getElementById("btn-embed-simple"),
     embedSnippet: document.getElementById("embed-snippet"),
     btnCopyEmbed: document.getElementById("btn-copy-embed"),
+    modalPublishConfirm: document.getElementById("modal-publish-confirm"),
+    publishConfirmRouteName: document.getElementById("publish-confirm-route-name"),
+    publishConfirmSummary: document.getElementById("publish-confirm-summary"),
+    publishConfirmWarnings: document.getElementById("publish-confirm-warnings"),
+    btnCancelPublishX: document.getElementById("btn-cancel-publish-x"),
+    btnCancelPublish: document.getElementById("btn-cancel-publish"),
+    btnConfirmPublish: document.getElementById("btn-confirm-publish"),
     toast: document.getElementById("admin-toast"),
   };
 
@@ -136,6 +173,28 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function haversineMeters(lat1, lng1, lat2, lng2) {
+    const R = 6371000;
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat1)) *
+        Math.cos(toRad(lat2)) *
+        Math.sin(dLng / 2) *
+        Math.sin(dLng / 2);
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  function formatDurationMinutes(totalMinutes) {
+    const mins = Math.max(0, Math.round(totalMinutes));
+    if (mins < 60) return `~${mins}m`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? `~${h}h` : `~${h}h ${m}m`;
   }
 
   // --- Auth ---
@@ -196,15 +255,12 @@
     state.routesSummary.forEach((item) => {
       const opt = document.createElement("option");
       opt.value = item.id;
-      const star = item.id === state.defaultRouteId ? " ★" : "";
-      opt.textContent = `${item.id} (${item.checkpointCount} stops)${star}`;
+      const pubTag = item.published ? " · Live" : " · Draft";
+      opt.textContent = `${item.id} (${item.checkpointCount})${pubTag}`;
       if (item.id === state.currentRouteId) opt.selected = true;
       els.adminRouteSelect.appendChild(opt);
     });
 
-    const isDefault = state.currentRouteId === state.defaultRouteId;
-    els.defaultRouteBadge.classList.toggle("hidden", !isDefault);
-    els.btnSetDefaultRoute.disabled = isDefault || !state.currentRouteId;
     els.btnDeleteRoute.disabled = state.routesSummary.length <= 1;
 
     if (state.currentRouteId) {
@@ -227,6 +283,7 @@
     }
     state.route = await res.json();
     state.currentRouteId = state.route.id || routeId;
+    state.savedPublished = Boolean(state.route.published);
     state.selectedIndex = state.route.checkpoints.length > 0 ? 0 : -1;
     setDirty(false);
     renderRouteSwitcher();
@@ -234,9 +291,24 @@
     fitAllCheckpoints();
   }
 
+  function isPendingPublish() {
+    return Boolean(state.route.published) && !state.savedPublished;
+  }
+
+  function syncPrimarySaveButton() {
+    if (isPendingPublish()) {
+      els.btnSave.textContent = "Publish";
+      els.btnSave.className = "btn btn-success";
+    } else {
+      els.btnSave.textContent = "Save Changes";
+      els.btnSave.className = "btn btn-primary";
+    }
+  }
+
   async function saveRouteToServer() {
+    const publishingNow = isPendingPublish();
     els.btnSave.disabled = true;
-    els.btnSave.textContent = "Saving…";
+    els.btnSave.textContent = publishingNow ? "Publishing…" : "Saving…";
     const query = state.currentRouteId ? `?route=${encodeURIComponent(state.currentRouteId)}` : "";
     try {
       const res = await fetch(`/api/admin/route${query}`, {
@@ -255,16 +327,51 @@
       }
       state.route = data;
       state.currentRouteId = data.id || state.currentRouteId;
+      state.savedPublished = Boolean(data.published);
       setDirty(false);
       await fetchRoutesList();
       renderAll();
-      showToast(`Saved routes/${state.currentRouteId}.json!`);
+      showToast(
+        publishingNow
+          ? `Published '${state.currentRouteId}' to checkout!`
+          : `Saved routes/${state.currentRouteId}.json!`
+      );
     } catch {
       showToast("Network error while saving");
     } finally {
       els.btnSave.disabled = false;
-      els.btnSave.textContent = "Save Changes";
+      syncPrimarySaveButton();
     }
+  }
+
+  function openPublishConfirmModal() {
+    const title = state.route.title || state.currentRouteId;
+    els.publishConfirmRouteName.textContent = `${title} (${state.currentRouteId})`;
+
+    const snap = state.latestHealthSnapshot;
+    if (snap) {
+      els.publishConfirmSummary.textContent = `~${snap.estWalkKm.toFixed(1)} km · ${formatDurationMinutes(
+        snap.totalMinutes
+      )} · ${snap.stopCount} stops · ${snap.photoCount} photo ${
+        snap.photoCount === 1 ? "challenge" : "challenges"
+      }`;
+      els.publishConfirmWarnings.innerHTML = "";
+      snap.warnings.forEach((w) => {
+        const li = document.createElement("li");
+        li.className = `health-tip-item ${w.level}`;
+        li.textContent = w.text;
+        els.publishConfirmWarnings.appendChild(li);
+      });
+    } else {
+      els.publishConfirmSummary.textContent = `${state.route.checkpoints.length} stops`;
+      els.publishConfirmWarnings.innerHTML = "";
+    }
+
+    els.modalPublishConfirm.classList.remove("hidden");
+  }
+
+  function closePublishConfirmModal() {
+    els.modalPublishConfirm.classList.add("hidden");
   }
 
   async function createNewRoute() {
@@ -295,6 +402,7 @@
       title: slug.replace(/^route[-_]/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       description: "Volg de kaart naar elk GPS-punt om de opdrachten te ontgrendelen.",
       completionMessage: "Goed gedaan! Je hebt alle punten van deze route voltooid.",
+      published: false,
       checkpoints: [
         {
           id: generateId(),
@@ -326,21 +434,6 @@
     await fetchRoutesList();
     await fetchAdminRoute(slug);
     showToast(`Created routes/${slug}.json`);
-  }
-
-  async function setCurrentRouteAsDefault() {
-    if (!state.currentRouteId) return;
-    const res = await fetch("/api/admin/default-route", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ route: state.currentRouteId }),
-    });
-    if (!res.ok) {
-      showToast("Could not update default route");
-      return;
-    }
-    await fetchRoutesList();
-    showToast(`'${state.currentRouteId}' is now the default route.`);
   }
 
   async function deleteCurrentRoute() {
@@ -384,7 +477,7 @@
           updateAddModeUI();
           renderEditor();
           renderMap();
-          showToast("Photo spot location updated!");
+          showToast("Target location updated!");
         }
         return;
       }
@@ -403,11 +496,11 @@
       els.btnPickPhotoSpot.classList.toggle("btn-pick-active", state.pickingPhotoSpot);
       els.btnPickPhotoSpot.textContent = state.pickingPhotoSpot
         ? "Click Map Now… (Cancel)"
-        : "Pick Spot on Map";
+        : "Pick Target on Map";
     }
     if (state.pickingPhotoSpot) {
       els.mapHint.textContent =
-        "Click the exact spot on the map where the reference photo was taken.";
+        "Click the exact hidden target location on the map for this Location Challenge.";
     } else {
       els.mapHint.textContent = state.addMode
         ? "Click anywhere on the map to place a new GPS checkpoint. Drag pins to fine-tune positions."
@@ -507,7 +600,7 @@
 
         const spotIcon = L.divIcon({
           className: "",
-          html: `<div class="photo-spot-pin" title="Photo spot for Stop ${index + 1}">&#128247;</div>`,
+          html: `<div class="photo-spot-pin" title="Target location for Stop ${index + 1}">&#127919;</div>`,
           iconSize: [28, 28],
           iconAnchor: [14, 14],
         });
@@ -549,11 +642,262 @@
 
   // --- Rendering Sidebar ---
 
+  const STREET_FACTOR = 1.25;
+  const WALK_SPEED_KMH = 3.5;
+  const EXERCISE_MINUTES = {
+    text: 2.5,
+    multiple_choice: 3.5,
+    picture: 5.0,
+    audio: 4.5,
+    location: 6.5,
+  };
+
+  function renderPublishState() {
+    const isPub = Boolean(state.route.published);
+    els.routePublished.checked = isPub;
+    if (isPub && !state.savedPublished) {
+      els.publishStatusBadge.textContent = "Ready to Publish";
+      els.publishStatusBadge.className = "publish-badge live";
+      els.publishHelpText.textContent = "Click Publish in the top bar to make this route live";
+    } else if (isPub) {
+      els.publishStatusBadge.textContent = "Live in Checkout";
+      els.publishStatusBadge.className = "publish-badge live";
+      els.publishHelpText.textContent = "Live — visible to buyers on the checkout city selector";
+    } else {
+      els.publishStatusBadge.textContent = "Draft";
+      els.publishStatusBadge.className = "publish-badge draft";
+      els.publishHelpText.textContent = "Draft — hidden from buyers until ready";
+    }
+    syncPrimarySaveButton();
+  }
+
+  function renderRouteHealth() {
+    const cps = state.route.checkpoints || [];
+    const n = cps.length;
+
+    // 1. Distances between consecutive stops (+ loop closure gap)
+    let straightMeters = 0;
+    const segments = [];
+    for (let i = 0; i < n - 1; i++) {
+      const dist = haversineMeters(cps[i].lat, cps[i].lng, cps[i + 1].lat, cps[i + 1].lng);
+      straightMeters += dist;
+      segments.push({ from: i, to: i + 1, meters: dist });
+    }
+    const loopGapMeters =
+      n >= 3 ? haversineMeters(cps[n - 1].lat, cps[n - 1].lng, cps[0].lat, cps[0].lng) : 0;
+
+    const estWalkKm = (straightMeters * STREET_FACTOR) / 1000;
+    const walkMinutes = (estWalkKm / WALK_SPEED_KMH) * 60;
+
+    // 2. Exercise mix & estimated task time
+    const counts = { text: 0, multiple_choice: 0, picture: 0, audio: 0, location: 0 };
+    let timedCount = 0;
+    let exerciseMinutes = 0;
+    cps.forEach((cp) => {
+      const t = cp.exerciseType || "text";
+      if (counts[t] !== undefined) counts[t] += 1;
+      exerciseMinutes += EXERCISE_MINUTES[t] || 3.5;
+      if (cp.timed && t !== "text") timedCount += 1;
+    });
+    const totalMinutes = walkMinutes + exerciseMinutes;
+    const timedPct = n > 0 ? Math.round((timedCount / n) * 100) : 0;
+
+    // 3. Metric tiles
+    els.metricDistanceVal.textContent = `~${estWalkKm.toFixed(1)} km`;
+    if (n < 2) {
+      els.metricDistance.className = "metric-tile";
+      els.metricDistanceSub.textContent = "Target 2–3 km";
+    } else if (estWalkKm < 1.8) {
+      els.metricDistance.className = "metric-tile warn";
+      els.metricDistanceSub.textContent = "Short (< 2 km)";
+    } else if (estWalkKm <= 3.2) {
+      els.metricDistance.className = "metric-tile ok";
+      els.metricDistanceSub.textContent = "Ideal (2–3 km)";
+    } else {
+      els.metricDistance.className = "metric-tile bad";
+      els.metricDistanceSub.textContent = "Long (> 3.2 km)";
+    }
+
+    els.metricDurationVal.textContent = n === 0 ? "0m" : formatDurationMinutes(totalMinutes);
+    if (n === 0) {
+      els.metricDuration.className = "metric-tile";
+      els.metricDurationSub.textContent = "Max 2h";
+    } else if (totalMinutes < 60) {
+      els.metricDuration.className = "metric-tile warn";
+      els.metricDurationSub.textContent = "Short (< 1h)";
+    } else if (totalMinutes <= 120) {
+      els.metricDuration.className = "metric-tile ok";
+      els.metricDurationSub.textContent = "Ideal (≤ 2h)";
+    } else {
+      els.metricDuration.className = "metric-tile bad";
+      els.metricDurationSub.textContent = "Over 2 hours";
+    }
+
+    els.metricStopsVal.textContent = String(n);
+    if (n === 0) {
+      els.metricStops.className = "metric-tile";
+      els.metricStopsSub.textContent = "Ideal 10–14";
+    } else if (n < 8) {
+      els.metricStops.className = "metric-tile warn";
+      els.metricStopsSub.textContent = "Few (< 8)";
+    } else if (n <= 15) {
+      els.metricStops.className = "metric-tile ok";
+      els.metricStopsSub.textContent = "Ideal 10–14";
+    } else {
+      els.metricStops.className = "metric-tile warn";
+      els.metricStopsSub.textContent = "Many (> 15)";
+    }
+
+    // 4. Exercise mix pills
+    const photoPillClass = counts.picture >= 3 ? "good" : n >= 4 ? "warn" : "";
+    const timerPillClass = timedPct > 55 ? "warn" : timedPct >= 25 && timedPct <= 45 ? "good" : "";
+    els.healthMixRow.innerHTML = `
+      <span class="mix-pill">Txt ${counts.text}</span>
+      <span class="mix-pill">MC ${counts.multiple_choice}</span>
+      <span class="mix-pill ${photoPillClass}">Photo ${counts.picture}</span>
+      <span class="mix-pill">Aud ${counts.audio}</span>
+      <span class="mix-pill">Loc ${counts.location}</span>
+      <span class="mix-pill ${timerPillClass}">&#9201; ${timedPct}%</span>
+    `;
+
+    // 5. Actionable coach tips
+    const tips = [];
+
+    if (n < 2) {
+      tips.push({
+        level: "warn",
+        text: "Add checkpoints on the map to see distance, duration, and rhythm feedback.",
+      });
+    } else {
+      if (estWalkKm < 1.8) {
+        tips.push({
+          level: "warn",
+          text: `Route is short (~${estWalkKm.toFixed(1)} km). Target 2.3–2.8 km for a 1.5–2h city game.`,
+        });
+      } else if (estWalkKm > 3.2) {
+        tips.push({
+          level: "bad",
+          text: `Route is quite long (~${estWalkKm.toFixed(1)} km) — may exceed 2 hours in group pace.`,
+        });
+      }
+
+      if (totalMinutes > 120) {
+        tips.push({
+          level: "bad",
+          text: `Estimated time (${formatDurationMinutes(totalMinutes)}) exceeds the 2-hour max. Trim stops or heavy tasks.`,
+        });
+      }
+
+      const farSegments = segments.filter((s) => s.meters > 400);
+      farSegments.slice(0, 2).forEach((s) => {
+        tips.push({
+          level: "warn",
+          text: `Stop ${s.from + 1} → ${s.to + 1} is ${Math.round(s.meters)} m apart (aim for 180–250 m). Click to inspect.`,
+          focusSegment: s,
+        });
+      });
+
+      const closeSegments = segments.filter((s) => s.meters < 60);
+      closeSegments.slice(0, 1).forEach((s) => {
+        tips.push({
+          level: "warn",
+          text: `Stop ${s.from + 1} → ${s.to + 1} is only ${Math.round(s.meters)} m apart (may overlap triggers). Click to inspect.`,
+          focusSegment: s,
+        });
+      });
+
+      if (counts.picture < 3) {
+        tips.push({
+          level: "warn",
+          text: `Only ${counts.picture} Picture ${counts.picture === 1 ? "challenge" : "challenges"} — add 3–4 to fill the 2×2 end collage.`,
+        });
+      }
+
+      if (counts.location > 3) {
+        tips.push({
+          level: "warn",
+          text: `${counts.location} Location challenges may slow down the pace (recommended: 2–3 max).`,
+        });
+      }
+
+      if (timedPct > 55) {
+        tips.push({
+          level: "warn",
+          text: `${timedPct}% of stops are timed — keep timers to 30–40% so the walk stays relaxed.`,
+        });
+      }
+
+      if (loopGapMeters > 500) {
+        tips.push({
+          level: "warn",
+          text: `Loop gap: Stop ${n} is ${Math.round(loopGapMeters)} m from Stop 1. Closing the loop helps B2B group rotation.`,
+        });
+      }
+
+      if (tips.length === 0) {
+        const avgSpacing = Math.round(straightMeters / segments.length);
+        tips.push({
+          level: "ok",
+          text: `Well-balanced route! Avg spacing ~${avgSpacing} m, ${counts.picture} collage photos, and within the 2h target.`,
+        });
+      }
+    }
+
+    const warnings = tips.filter((t) => t.level === "warn" || t.level === "bad");
+    const hasBad = warnings.some((t) => t.level === "bad");
+    state.latestHealthSnapshot = {
+      estWalkKm,
+      totalMinutes,
+      stopCount: n,
+      photoCount: counts.picture,
+      warnings,
+    };
+
+    if (els.healthSummaryPill) {
+      if (n < 2) {
+        els.healthSummaryPill.textContent = `${n} ${n === 1 ? "stop" : "stops"}`;
+        els.healthSummaryPill.className = "health-summary-pill";
+      } else if (hasBad) {
+        els.healthSummaryPill.textContent = `${warnings.length} alert${warnings.length === 1 ? "" : "s"}`;
+        els.healthSummaryPill.className = "health-summary-pill bad";
+      } else if (warnings.length > 0) {
+        els.healthSummaryPill.textContent = `${warnings.length} tip${warnings.length === 1 ? "" : "s"}`;
+        els.healthSummaryPill.className = "health-summary-pill warn";
+      } else {
+        els.healthSummaryPill.textContent = "Balanced";
+        els.healthSummaryPill.className = "health-summary-pill ok";
+      }
+    }
+
+    els.healthTipsList.innerHTML = "";
+    tips.slice(0, 5).forEach((tip) => {
+      const li = document.createElement("li");
+      li.className = `health-tip-item ${tip.level}${tip.focusSegment ? " clickable" : ""}`;
+      li.textContent = tip.text;
+      if (tip.focusSegment) {
+        li.addEventListener("click", () => {
+          const { from, to } = tip.focusSegment;
+          selectCheckpoint(from, false);
+          if (map && cps[from] && cps[to]) {
+            const bounds = L.latLngBounds(
+              [cps[from].lat, cps[from].lng],
+              [cps[to].lat, cps[to].lng]
+            );
+            map.fitBounds(bounds.pad(0.4), { maxZoom: 17, animate: true });
+          }
+        });
+      }
+      els.healthTipsList.appendChild(li);
+    });
+  }
+
   function renderAll() {
     els.routeTitle.value = state.route.title || "";
     els.routeDescription.value = state.route.description || "";
     els.routeCompletion.value = state.route.completionMessage || "";
 
+    renderPublishState();
+    renderRouteHealth();
     renderCheckpointList();
     renderEditor();
     renderMap();
@@ -577,9 +921,9 @@
         <span class="cp-num">${index + 1}</span>
         <div class="cp-info">
           <div class="cp-name">${escapeHtml(cp.title || `Stop ${index + 1}`)}</div>
-          <div class="cp-coords">${cp.lat.toFixed(5)}, ${cp.lng.toFixed(5)} · ${cp.radius}m</div>
           <div class="cp-meta-badges">
             <span class="cp-type-tag">${escapeHtml(typeLabel)}</span>
+            <span class="cp-type-tag">${cp.radius}m</span>
             ${timedTag}
           </div>
         </div>
@@ -631,7 +975,6 @@
         cp.targetLocationLng = Number((cp.lng + 0.00018).toFixed(6));
       }
       if (!cp.targetLocationRadius) cp.targetLocationRadius = 10;
-      if (cp.mediaUrl) cp.mediaType = "image";
     }
   }
 
@@ -683,8 +1026,9 @@
     els.cpMediaPanel.classList.remove("hidden");
     els.cpMediaStatus.textContent = "";
 
-    if (type === "multiple_choice") {
-      els.cpMediaHeading.textContent = "Optional Question Media";
+    if (type === "multiple_choice" || type === "location") {
+      els.cpMediaHeading.textContent =
+        type === "location" ? "Optional Clue Media (Image or Audio)" : "Optional Question Media";
       els.cpMediaTypeWrap.classList.remove("hidden");
       els.cpMediaType.value = cp.mediaType || "none";
       const showInput = cp.mediaType === "image" || cp.mediaType === "audio";
@@ -692,13 +1036,6 @@
       els.cpMediaUrlLabel.textContent = cp.mediaType === "audio" ? "Audio URL" : "Image URL";
       els.cpMediaUploadLabel.textContent = cp.mediaType === "audio" ? "Upload Audio" : "Upload Image";
       els.cpMediaFile.accept = cp.mediaType === "audio" ? "audio/*" : "image/*";
-    } else if (type === "location") {
-      els.cpMediaHeading.textContent = "Reference Photo (Location Challenge)";
-      els.cpMediaTypeWrap.classList.add("hidden");
-      els.cpMediaInputWrap.classList.remove("hidden");
-      els.cpMediaUrlLabel.textContent = "Photo URL";
-      els.cpMediaUploadLabel.textContent = "Upload Photo";
-      els.cpMediaFile.accept = "image/*";
     } else if (type === "picture") {
       els.cpMediaHeading.textContent = "Optional Example Image";
       els.cpMediaTypeWrap.classList.add("hidden");
@@ -722,7 +1059,7 @@
       const effectiveKind =
         type === "audio"
           ? "audio"
-          : type === "location" || type === "picture"
+          : type === "picture"
           ? "image"
           : cp.mediaType;
       els.cpMediaPreview.classList.remove("hidden");
@@ -760,6 +1097,10 @@
       location: "Location Challenge Instructions",
     };
     els.cpExerciseLabel.textContent = promptLabels[cp.exerciseType] || promptLabels.text;
+    if (els.cpExerciseTipBox) {
+      els.cpExerciseTipBox.innerHTML =
+        EXERCISE_TYPE_TIPS[cp.exerciseType] || EXERCISE_TYPE_TIPS.text;
+    }
 
     renderMediaPanel(cp);
 
@@ -866,6 +1207,7 @@
     if (!cp) return;
     Object.assign(cp, patch);
     setDirty(true);
+    renderRouteHealth();
     renderCheckpointList();
     renderMap();
   }
@@ -987,7 +1329,20 @@
     showLogin();
   });
 
-  els.btnSave.addEventListener("click", saveRouteToServer);
+  els.btnSave.addEventListener("click", () => {
+    if (isPendingPublish()) {
+      openPublishConfirmModal();
+      return;
+    }
+    saveRouteToServer();
+  });
+
+  els.btnCancelPublish.addEventListener("click", closePublishConfirmModal);
+  els.btnCancelPublishX.addEventListener("click", closePublishConfirmModal);
+  els.btnConfirmPublish.addEventListener("click", async () => {
+    closePublishConfirmModal();
+    await saveRouteToServer();
+  });
 
   els.adminRouteSelect.addEventListener("change", () => {
     const nextId = els.adminRouteSelect.value;
@@ -999,8 +1354,19 @@
   });
 
   els.btnNewRoute.addEventListener("click", createNewRoute);
-  els.btnSetDefaultRoute.addEventListener("click", setCurrentRouteAsDefault);
   els.btnDeleteRoute.addEventListener("click", deleteCurrentRoute);
+
+  els.routePublished.addEventListener("change", () => {
+    const wantsPublished = els.routePublished.checked;
+    if (wantsPublished && (!state.route.checkpoints || state.route.checkpoints.length === 0)) {
+      els.routePublished.checked = false;
+      showToast("Add at least 1 checkpoint before publishing to checkout.");
+      return;
+    }
+    state.route.published = wantsPublished;
+    setDirty(true);
+    renderPublishState();
+  });
 
   els.routeTitle.addEventListener("input", () => {
     state.route.title = els.routeTitle.value;
@@ -1026,7 +1392,7 @@
     if (!cp) return;
     cp.exerciseType = els.cpExerciseType.value;
     if (cp.exerciseType === "location") {
-      cp.mediaType = cp.mediaUrl ? "image" : "none";
+      if (!cp.mediaUrl) cp.mediaType = "none";
     } else if (cp.exerciseType === "picture") {
       cp.mediaType = cp.mediaUrl ? "image" : "none";
     } else if (cp.exerciseType === "audio") {
@@ -1038,6 +1404,7 @@
     }
     ensureCheckpointDefaults(cp);
     setDirty(true);
+    renderRouteHealth();
     renderCheckpointList();
     renderEditor();
     renderMap();
@@ -1064,8 +1431,10 @@
     const val = els.cpMediaUrl.value.trim();
     cp.mediaUrl = val;
     if (!val) {
-      if (cp.exerciseType !== "multiple_choice") cp.mediaType = "none";
-    } else if (cp.exerciseType === "location" || cp.exerciseType === "picture") {
+      if (cp.exerciseType !== "multiple_choice" && cp.exerciseType !== "location") {
+        cp.mediaType = "none";
+      }
+    } else if (cp.exerciseType === "picture") {
       cp.mediaType = "image";
     } else if (cp.exerciseType === "audio") {
       cp.mediaType = "audio";
@@ -1080,7 +1449,7 @@
     const cp = state.route.checkpoints[state.selectedIndex];
     if (!cp) return;
     cp.mediaUrl = "";
-    if (cp.exerciseType !== "multiple_choice") {
+    if (cp.exerciseType !== "multiple_choice" && cp.exerciseType !== "location") {
       cp.mediaType = "none";
     }
     setDirty(true);
@@ -1164,6 +1533,7 @@
     if (!cp.timeLimitSeconds) cp.timeLimitSeconds = 60;
     els.cpTimedSettings.classList.toggle("hidden", !cp.timed);
     setDirty(true);
+    renderRouteHealth();
     renderCheckpointList();
   });
 
@@ -1282,6 +1652,7 @@
         title: parsed.title || "Imported Route",
         description: parsed.description || "",
         completionMessage: parsed.completionMessage || "Route complete!",
+        published: Boolean(parsed.published),
         checkpoints: parsed.checkpoints,
       };
       state.selectedIndex = state.route.checkpoints.length > 0 ? 0 : -1;
@@ -1339,6 +1710,22 @@
       e.preventDefault();
       e.returnValue = "";
     }
+  });
+
+  // Clickable help tooltips (in addition to hover/focus)
+  document.querySelectorAll(".help-tip-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const wrap = btn.closest(".help-tip");
+      const wasOpen = wrap.classList.contains("open");
+      document.querySelectorAll(".help-tip.open").forEach((el) => el.classList.remove("open"));
+      if (!wasOpen) wrap.classList.add("open");
+    });
+  });
+
+  document.addEventListener("click", () => {
+    document.querySelectorAll(".help-tip.open").forEach((el) => el.classList.remove("open"));
   });
 
   checkSession();

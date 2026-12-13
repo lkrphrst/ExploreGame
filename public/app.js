@@ -542,8 +542,8 @@
           const spotDist = getDistanceToPhotoSpot(target);
           const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
           els.targetHint.textContent = temp
-            ? `Fotoplek: ${temp.badge} — ${temp.hint}`
-            : "Zoek de plek waar de foto is gemaakt.";
+            ? `Doelplek: ${temp.badge} — ${temp.hint}`
+            : "Zoek de juiste plek in de buurt.";
         } else {
           els.targetHint.textContent =
             "Je opdracht is ontgrendeld. Tik hieronder zodra je klaar bent.";
@@ -732,7 +732,7 @@
     return {
       cls: "temp-cold",
       badge: "Koud ❄️",
-      hint: "Je bent nog een eind weg van de fotoplek.",
+      hint: "Je bent nog een eind weg van de juiste plek.",
     };
   }
 
@@ -777,7 +777,7 @@
       radarBox.classList.remove("temp-cold", "temp-lukewarm", "temp-warm", "temp-hot", "found");
       if (state.exercise.locationFound) {
         radarBox.classList.add("found");
-        radarLabelEl.textContent = "Fotoplek";
+        radarLabelEl.textContent = "Doelplek";
         radarDistEl.textContent = "Gevonden! 🎯";
         radarHintEl.textContent = "Top! Tik op Voltooien voor het volgende GPS-punt.";
       } else {
@@ -789,7 +789,7 @@
           radarHintEl.textContent = temp.hint;
         } else {
           radarDistEl.textContent = "Zoeken…";
-          radarHintEl.textContent = "Loop rond om de plek van de foto te vinden.";
+          radarHintEl.textContent = "Loop rond om de juiste plek te vinden.";
         }
       }
     }
@@ -854,7 +854,7 @@
       els.btnCompleteExercise.disabled = !state.exercise.locationFound;
       els.btnCompleteExercise.textContent = state.exercise.locationFound
         ? "Voltooien"
-        : "Zoek de plek op de foto";
+        : "Zoek de juiste plek";
     }
   }
 
@@ -865,7 +865,7 @@
       return;
     }
     const kind =
-      cp.exerciseType === "location" || cp.exerciseType === "picture"
+      cp.exerciseType === "picture"
         ? "image"
         : cp.exerciseType === "audio"
         ? "audio"
@@ -1124,7 +1124,7 @@
           <span class="radar-label">Warm / koud</span>
           <span class="radar-distance">Zoeken…</span>
         </div>
-        <p class="radar-hint">Loop rond om de plek van de foto te vinden.</p>
+        <p class="radar-hint">Loop rond om de juiste plek te vinden.</p>
       </div>
     `;
     els.exerciseInteractive.classList.remove("hidden");

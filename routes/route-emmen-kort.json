@@ -2,14 +2,15 @@
   "title": "Kleine Test Route Emmen",
   "description": "Follow the map to each GPS checkpoint. When you arrive inside the marked zone, an exercise will unlock. Complete it to reveal your next destination.",
   "completionMessage": "Great job! You visited every checkpoint and completed the route.",
+  "published": false,
   "checkpoints": [
     {
       "id": "cp-mxj3dxnk-1gn8",
-      "title": "AdEvents",
+      "title": "AdEvents Tuinhuis",
       "exercise": "You reached Stop 1. Complete this exercise and tap Complete to continue.",
       "exerciseType": "text",
-      "lat": 52.783717,
-      "lng": 6.90163,
+      "lat": 52.783736,
+      "lng": 6.901619,
       "radius": 10,
       "timed": false,
       "timeLimitSeconds": 60,
@@ -60,13 +61,29 @@
       "title": "AdEvents (eind)",
       "exercise": "You reached Stop 5. Complete this exercise and tap Complete to continue.",
       "exerciseType": "text",
-      "lat": 52.783843,
-      "lng": 6.901742,
+      "lat": 52.782753,
+      "lng": 6.902536,
       "radius": 30,
       "timed": false,
       "timeLimitSeconds": 60,
       "mediaType": "none",
       "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxmd62sj-f696",
+      "title": "Punt 6",
+      "exercise": "Zoek je favoriete kleinkind.",
+      "exerciseType": "location",
+      "lat": 52.783428,
+      "lng": 6.901549,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": "",
+      "targetLocationLat": 52.783785,
+      "targetLocationLng": 6.902686,
+      "targetLocationRadius": 10
     }
   ]
 }

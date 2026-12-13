@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.DS_Store
+*.tmp
+ROADMAP.md
+ROUTE_MAKER_GUIDELINES.md
+TECHNICAL_OVERVIEW.md
