@@ -2,6 +2,10 @@
   "use strict";
 
   const STORAGE_PREFIX = "explore_game_progress_v1:";
+  const POINTS_TEXT_COMPLETE = 25;
+  const POINTS_CHALLENGE_BASE = 100;
+  const POINTS_SPEED_BONUS_MAX = 50;
+
   const urlParams = new URLSearchParams(window.location.search);
   const isDemoMode = urlParams.get("demo") === "1";
   const pinnedRouteId = (urlParams.get("route") || "").trim();
@@ -11,6 +15,7 @@
     routeId: pinnedRouteId,
     route: null,
     currentIndex: 0,
+    score: 0,
     started: false,
     completed: false,
     userPos: null, // { lat, lng, accuracy }
@@ -18,6 +23,25 @@
     arrivedForIndex: null,
     autoOpenedForIndex: null,
     hasAutoFittedInitial: false,
+
+    // Per-exercise interactive state
+    exercise: {
+      index: -1,
+      solved: false,
+      pointsAwarded: null,
+      mcSelected: -1,
+      photoObjectUrl: null,
+      audioObjectUrl: null,
+      locationFound: false,
+      timerInterval: null,
+      secondsRemaining: 0,
+      timedOut: false,
+      mediaRecorder: null,
+      recordingStream: null,
+      recordingChunks: [],
+      recordingSeconds: 0,
+      recordingTimer: null,
+    },
   };
 
   // DOM references
@@ -26,11 +50,14 @@
     hudStepLabel: document.getElementById("hud-step-label"),
     hudGpsStatus: document.getElementById("hud-gps-status"),
     hudProgressFill: document.getElementById("hud-progress-fill"),
+    hudScorePill: document.getElementById("hud-score-pill"),
+    hudScoreValue: document.getElementById("hud-score-value"),
     btnFullscreenTop: document.getElementById("btn-fullscreen-top"),
     btnFullscreenStart: document.getElementById("btn-fullscreen-start"),
     btnResetTop: document.getElementById("btn-reset-top"),
     demoBar: document.getElementById("demo-bar"),
     btnDemoArrive: document.getElementById("btn-demo-arrive"),
+    btnDemoPhotoSpot: document.getElementById("btn-demo-photo-spot"),
     mapControls: document.getElementById("map-controls"),
     btnCenterUser: document.getElementById("btn-center-user"),
     btnCenterTarget: document.getElementById("btn-center-target"),
@@ -45,6 +72,7 @@
     targetHint: document.getElementById("target-hint"),
     btnOpenExercise: document.getElementById("btn-open-exercise"),
     toast: document.getElementById("toast"),
+    pointsFloatLayer: document.getElementById("points-float-layer"),
     screenStart: document.getElementById("screen-start"),
     startStopsBadge: document.getElementById("start-stops-badge"),
     startTitle: document.getElementById("start-title"),
@@ -58,11 +86,21 @@
     btnRestartFromStart: document.getElementById("btn-restart-from-start"),
     modalExercise: document.getElementById("modal-exercise"),
     exerciseBadge: document.getElementById("exercise-badge"),
+    exerciseTimerPill: document.getElementById("exercise-timer-pill"),
+    exerciseTypeKicker: document.getElementById("exercise-type-kicker"),
     exerciseTitle: document.getElementById("exercise-title"),
+    exerciseMedia: document.getElementById("exercise-media"),
     exerciseBody: document.getElementById("exercise-body"),
+    exerciseTimeoutBox: document.getElementById("exercise-timeout-box"),
+    btnSkipAfterTimeout: document.getElementById("btn-skip-after-timeout"),
+    exerciseInteractive: document.getElementById("exercise-interactive"),
+    exerciseFeedback: document.getElementById("exercise-feedback"),
     btnCloseExercise: document.getElementById("btn-close-exercise"),
     btnCompleteExercise: document.getElementById("btn-complete-exercise"),
+    btnPeekMap: document.getElementById("btn-peek-map"),
+    btnSkipExercise: document.getElementById("btn-skip-exercise"),
     screenComplete: document.getElementById("screen-complete"),
+    completeScoreText: document.getElementById("complete-score-text"),
     completeMessage: document.getElementById("complete-message"),
     completeList: document.getElementById("complete-list"),
     btnPlayAgain: document.getElementById("btn-play-again"),
@@ -98,7 +136,22 @@
   function formatDistance(meters) {
     if (meters == null || Number.isNaN(meters)) return "-- m";
     if (meters < 1000) return `${Math.round(meters)} m`;
-    return `${(meters / 1000).toFixed(2)} km`;
+    return `${(meters / 1000).toFixed(2).replace(".", ",")} km`;
+  }
+
+  function formatClock(totalSeconds) {
+    const clamped = Math.max(0, Math.floor(totalSeconds));
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   function routeSignature(route) {
@@ -110,21 +163,23 @@
   }
 
   function loadProgress(route) {
+    const empty = { currentIndex: 0, completed: false, score: 0 };
     try {
       const raw = localStorage.getItem(storageKeyFor(route.id || state.routeId));
-      if (!raw) return { currentIndex: 0, completed: false };
+      if (!raw) return empty;
       const parsed = JSON.parse(raw);
       if (parsed.signature !== routeSignature(route)) {
-        return { currentIndex: 0, completed: false };
+        return empty;
       }
       const total = route.checkpoints.length;
+      const score = Math.max(0, Number(parsed.score) || 0);
       if (parsed.completed) {
-        return { currentIndex: total, completed: true };
+        return { currentIndex: total, completed: true, score };
       }
       const idx = Math.max(0, Math.min(Number(parsed.currentIndex) || 0, total - 1));
-      return { currentIndex: idx, completed: false };
+      return { currentIndex: idx, completed: false, score };
     } catch {
-      return { currentIndex: 0, completed: false };
+      return empty;
     }
   }
 
@@ -137,11 +192,78 @@
           signature: routeSignature(state.route),
           currentIndex: state.currentIndex,
           completed: state.completed,
+          score: state.score,
         })
       );
     } catch {
       // Ignore storage errors inside restricted iframes
     }
+  }
+
+  function renderScoreHud(animate = false) {
+    els.hudScoreValue.textContent = `${state.score} pnt`;
+    if (animate) {
+      els.hudScorePill.classList.remove("bump");
+      void els.hudScorePill.offsetWidth;
+      els.hudScorePill.classList.add("bump");
+      setTimeout(() => els.hudScorePill.classList.remove("bump"), 260);
+    }
+  }
+
+  function spawnPointsPopup(points) {
+    if (!els.pointsFloatLayer || points <= 0) return;
+    const pop = document.createElement("div");
+    pop.className = "points-float-pop";
+    pop.textContent = `+${points}`;
+    els.pointsFloatLayer.appendChild(pop);
+    setTimeout(() => {
+      pop.remove();
+    }, 1250);
+  }
+
+  function addScore(points) {
+    const amount = Math.max(0, Math.round(Number(points) || 0));
+    if (amount <= 0) return;
+    state.score += amount;
+    saveProgress();
+    renderScoreHud(true);
+    spawnPointsPopup(amount);
+  }
+
+  function awardExercisePoints(cp) {
+    if (state.exercise.pointsAwarded !== null) {
+      return { total: 0, bonus: 0 };
+    }
+    if (state.exercise.timedOut) {
+      state.exercise.pointsAwarded = 0;
+      return { total: 0, bonus: 0 };
+    }
+
+    const type = (cp && cp.exerciseType) || "text";
+    if (type === "text") {
+      state.exercise.pointsAwarded = POINTS_TEXT_COMPLETE;
+      addScore(POINTS_TEXT_COMPLETE);
+      return { total: POINTS_TEXT_COMPLETE, bonus: 0 };
+    }
+
+    let bonus = 0;
+    if (cp && cp.timed) {
+      const limit = Math.max(5, Number(cp.timeLimitSeconds) || 60);
+      const remaining = Math.max(0, state.exercise.secondsRemaining);
+      bonus = Math.round((remaining / limit) * POINTS_SPEED_BONUS_MAX);
+    }
+    const total = POINTS_CHALLENGE_BASE + bonus;
+    state.exercise.pointsAwarded = total;
+    addScore(total);
+    return { total, bonus };
+  }
+
+  function formatPointsSuffix(total, bonus) {
+    if (total <= 0) return "";
+    if (bonus > 0) {
+      return ` (+${total} punten, incl. +${bonus} snelheidsbonus)`;
+    }
+    return ` (+${total} punten)`;
   }
 
   function clearProgress() {
@@ -202,7 +324,6 @@
       targetRadiusCircle = null;
     }
 
-    // Show completed stops in green
     for (let i = 0; i < state.currentIndex; i++) {
       const cp = state.route.checkpoints[i];
       if (!cp) continue;
@@ -215,7 +336,6 @@
       L.marker([cp.lat, cp.lng], { icon: doneIcon, interactive: false }).addTo(completedLayerGroup);
     }
 
-    // Show ONLY the current target checkpoint
     const target = currentCheckpoint();
     if (!target || state.completed) return;
 
@@ -229,7 +349,7 @@
 
     targetMarker = L.marker([target.lat, target.lng], { icon: pinIcon }).addTo(map);
     targetRadiusCircle = L.circle([target.lat, target.lng], {
-      radius: target.radius,
+      radius: target.radius || 25,
       color: isArrived ? "#16a34a" : "#ef4444",
       weight: 2,
       dashArray: isArrived ? null : "6 6",
@@ -292,10 +412,9 @@
 
     if (isDemoMode) {
       els.demoBar.classList.remove("hidden");
-      els.hudGpsStatus.textContent = "Simulated GPS";
+      els.hudGpsStatus.textContent = "Test-GPS";
       els.hudGpsStatus.className = "gps-badge demo";
 
-      // Place initial simulated user ~120m south of first checkpoint
       const target = currentCheckpoint();
       if (target && !state.userPos) {
         updateUserPosition(target.lat - 0.0011, target.lng - 0.0005, 5);
@@ -306,20 +425,20 @@
 
     if (!("geolocation" in navigator)) {
       showGpsError(
-        "GPS not supported",
-        "Your browser does not support location services. Please try a modern mobile browser."
+        "GPS niet ondersteund",
+        "Je browser ondersteunt geen locatiediensten. Probeer een moderne mobiele browser."
       );
       return;
     }
 
     stopGpsTracking();
-    els.hudGpsStatus.textContent = "Locating…";
+    els.hudGpsStatus.textContent = "Zoeken…";
     els.hudGpsStatus.className = "gps-badge";
 
     state.watchId = navigator.geolocation.watchPosition(
       (position) => {
         hideGpsError();
-        els.hudGpsStatus.textContent = "GPS Live";
+        els.hudGpsStatus.textContent = "GPS actief";
         els.hudGpsStatus.className = "gps-badge live";
         updateUserPosition(
           position.coords.latitude,
@@ -328,20 +447,20 @@
         );
       },
       (err) => {
-        let title = "Location error";
-        let msg = "Unable to determine your GPS location. Please try again.";
+        let title = "Locatiefout";
+        let msg = "We konden je GPS-locatie niet bepalen. Probeer het opnieuw.";
         if (err.code === err.PERMISSION_DENIED) {
-          title = "Location permission blocked";
+          title = "Locatie geblokkeerd";
           msg =
-            "Allow location access in your browser settings and ensure this page is loaded over HTTPS (and embedded with allow=\"geolocation\").";
+            "Geef toestemming voor je locatie in de browserinstellingen zodat we je kunnen begeleiden.";
         } else if (err.code === err.POSITION_UNAVAILABLE) {
-          title = "GPS signal unavailable";
-          msg = "Move to an area with clearer sky view or enable location services on your device.";
+          title = "Geen GPS-signaal";
+          msg = "Ga naar een plek met beter zicht op de lucht of zet locatievoorzieningen aan.";
         } else if (err.code === err.TIMEOUT) {
-          title = "Location request timed out";
-          msg = "Taking longer than expected to find your GPS signal. Tap Retry.";
+          title = "Locatieverzoek verlopen";
+          msg = "Het vinden van je GPS-signaal duurt langer dan verwacht. Tik op Opnieuw.";
         }
-        els.hudGpsStatus.textContent = "GPS Off";
+        els.hudGpsStatus.textContent = "GPS uit";
         els.hudGpsStatus.className = "gps-badge";
         showGpsError(title, msg);
       },
@@ -370,6 +489,7 @@
     }
 
     evaluateArrival();
+    updateLocationChallengeDistance();
   }
 
   function evaluateArrival() {
@@ -381,21 +501,23 @@
       return;
     }
 
+    const triggerRadius = target.radius || 25;
     const distance = haversineMeters(
       state.userPos.lat,
       state.userPos.lng,
       target.lat,
       target.lng
     );
-    const insideZone = distance <= target.radius;
+    const insideZone = distance <= triggerRadius;
 
     if (insideZone) {
       const newlyArrived = state.arrivedForIndex !== state.currentIndex;
       state.arrivedForIndex = state.currentIndex;
 
-      els.distancePill.textContent = "Arrived!";
+      els.distancePill.textContent = "Aangekomen!";
       els.targetCard.classList.add("arrived");
-      els.targetHint.textContent = "You are inside the checkpoint zone. Complete the exercise to continue.";
+      els.targetHint.textContent =
+        "Je bent in de zone! Voltooi de opdracht om het volgende punt te ontgrendelen.";
       els.btnOpenExercise.classList.remove("hidden");
 
       if (newlyArrived) {
@@ -414,16 +536,599 @@
         openExerciseModal();
       }
     } else {
-      els.distancePill.textContent = `${formatDistance(distance)} away`;
+      els.distancePill.textContent = formatDistance(distance);
       if (state.arrivedForIndex === state.currentIndex) {
-        // Keep exercise unlocked once they've reached this stop, or show live distance
-        els.targetHint.textContent = "You unlocked this stop's exercise. Tap below whenever you're ready.";
+        if (target.exerciseType === "location" && !state.exercise.locationFound) {
+          const spotDist = getDistanceToPhotoSpot(target);
+          const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
+          els.targetHint.textContent = temp
+            ? `Fotoplek: ${temp.badge} — ${temp.hint}`
+            : "Zoek de plek waar de foto is gemaakt.";
+        } else {
+          els.targetHint.textContent =
+            "Je opdracht is ontgrendeld. Tik hieronder zodra je klaar bent.";
+        }
       } else {
         els.targetCard.classList.remove("arrived");
-        els.targetHint.textContent = `Walk within ${target.radius} m of the marked zone to unlock the exercise.`;
+        els.targetHint.textContent = `Loop binnen ${triggerRadius} m van de gemarkeerde zone om de opdracht te openen.`;
         els.btnOpenExercise.classList.add("hidden");
       }
     }
+
+    syncDemoButtons();
+  }
+
+  function syncDemoButtons() {
+    if (!isDemoMode) return;
+    const target = currentCheckpoint();
+    const showPhotoBtn =
+      target &&
+      target.exerciseType === "location" &&
+      state.arrivedForIndex === state.currentIndex &&
+      !state.exercise.locationFound;
+    els.btnDemoPhotoSpot.classList.toggle("hidden", !showPhotoBtn);
+  }
+
+  // --- Exercise State, Timer & Challenge Renderers ---
+
+  function stopExerciseTimer() {
+    if (state.exercise.timerInterval) {
+      clearInterval(state.exercise.timerInterval);
+      state.exercise.timerInterval = null;
+    }
+  }
+
+  function stopAudioRecording() {
+    if (state.exercise.recordingTimer) {
+      clearInterval(state.exercise.recordingTimer);
+      state.exercise.recordingTimer = null;
+    }
+    if (
+      state.exercise.mediaRecorder &&
+      state.exercise.mediaRecorder.state !== "inactive"
+    ) {
+      try {
+        state.exercise.mediaRecorder.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    if (state.exercise.recordingStream) {
+      state.exercise.recordingStream.getTracks().forEach((t) => t.stop());
+      state.exercise.recordingStream = null;
+    }
+    state.exercise.mediaRecorder = null;
+  }
+
+  function resetExerciseState() {
+    stopExerciseTimer();
+    stopAudioRecording();
+    if (state.exercise.photoObjectUrl) {
+      URL.revokeObjectURL(state.exercise.photoObjectUrl);
+      state.exercise.photoObjectUrl = null;
+    }
+    if (state.exercise.audioObjectUrl) {
+      URL.revokeObjectURL(state.exercise.audioObjectUrl);
+      state.exercise.audioObjectUrl = null;
+    }
+    state.exercise.index = -1;
+    state.exercise.solved = false;
+    state.exercise.pointsAwarded = null;
+    state.exercise.mcSelected = -1;
+    state.exercise.locationFound = false;
+    state.exercise.secondsRemaining = 0;
+    state.exercise.timedOut = false;
+    state.exercise.recordingChunks = [];
+    state.exercise.recordingSeconds = 0;
+  }
+
+  function setExerciseFeedback(text, kind) {
+    if (!text) {
+      els.exerciseFeedback.classList.add("hidden");
+      els.exerciseFeedback.textContent = "";
+      els.exerciseFeedback.className = "exercise-feedback hidden";
+      return;
+    }
+    els.exerciseFeedback.textContent = text;
+    els.exerciseFeedback.className = `exercise-feedback ${kind || "success"}`;
+    els.exerciseFeedback.classList.remove("hidden");
+  }
+
+  function startExerciseTimer(seconds) {
+    stopExerciseTimer();
+    state.exercise.secondsRemaining = Math.max(5, Number(seconds) || 60);
+    state.exercise.timedOut = false;
+    els.exerciseTimeoutBox.classList.add("hidden");
+    renderTimerPill();
+
+    state.exercise.timerInterval = setInterval(() => {
+      if (state.exercise.solved) {
+        stopExerciseTimer();
+        return;
+      }
+      state.exercise.secondsRemaining -= 1;
+      renderTimerPill();
+      if (state.exercise.secondsRemaining <= 0) {
+        stopExerciseTimer();
+        stopAudioRecording();
+        state.exercise.timedOut = true;
+        state.exercise.pointsAwarded = 0;
+        els.exerciseTimeoutBox.classList.remove("hidden");
+        els.exerciseInteractive.classList.add("hidden");
+        setExerciseFeedback("", "");
+        updateCompleteButtonState();
+        // If user was peeking at the map (e.g. location challenge), bring popup back up
+        if (els.modalExercise.classList.contains("hidden")) {
+          els.modalExercise.classList.remove("hidden");
+        }
+      }
+    }, 1000);
+  }
+
+  function renderTimerPill() {
+    const cp = currentCheckpoint();
+    if (!cp || !cp.timed) {
+      els.exerciseTimerPill.classList.add("hidden");
+      return;
+    }
+    const secs = state.exercise.secondsRemaining;
+    els.exerciseTimerPill.textContent = `⏱️ ${formatClock(secs)}`;
+    els.exerciseTimerPill.className = "timer-pill";
+    if (secs <= 10) {
+      els.exerciseTimerPill.classList.add("danger");
+    } else if (secs <= 20) {
+      els.exerciseTimerPill.classList.add("warning");
+    }
+    els.exerciseTimerPill.classList.remove("hidden");
+  }
+
+  function getDistanceToPhotoSpot(cp) {
+    if (
+      !cp ||
+      !state.userPos ||
+      typeof cp.targetLocationLat !== "number" ||
+      typeof cp.targetLocationLng !== "number"
+    ) {
+      return null;
+    }
+    return haversineMeters(
+      state.userPos.lat,
+      state.userPos.lng,
+      cp.targetLocationLat,
+      cp.targetLocationLng
+    );
+  }
+
+  function getTemperatureScale(dist, targetRadius) {
+    if (dist == null || Number.isNaN(dist)) return null;
+    if (dist <= targetRadius) {
+      return {
+        cls: "found",
+        badge: "Gevonden! 🎯",
+        hint: "Top! Tik op Voltooien voor het volgende GPS-punt.",
+      };
+    }
+    if (dist <= targetRadius + 15) {
+      return {
+        cls: "temp-hot",
+        badge: "Heel warm 🔥",
+        hint: "Bijna! Kijk goed om je heen.",
+      };
+    }
+    if (dist <= targetRadius + 40) {
+      return {
+        cls: "temp-warm",
+        badge: "Warm ☀️",
+        hint: "Goed bezig, je bent al aardig dichtbij!",
+      };
+    }
+    if (dist <= targetRadius + 90) {
+      return {
+        cls: "temp-lukewarm",
+        badge: "Lauw 🌤️",
+        hint: "Je komt in de buurt — blijf zoeken!",
+      };
+    }
+    return {
+      cls: "temp-cold",
+      badge: "Koud ❄️",
+      hint: "Je bent nog een eind weg van de fotoplek.",
+    };
+  }
+
+  function updateLocationChallengeDistance() {
+    const cp = currentCheckpoint();
+    if (!cp || cp.exerciseType !== "location" || state.arrivedForIndex !== state.currentIndex) {
+      return;
+    }
+    if (state.exercise.timedOut && !state.exercise.locationFound) {
+      return;
+    }
+    const targetRadius = cp.targetLocationRadius || 10;
+    const dist = getDistanceToPhotoSpot(cp);
+
+    let justFound = false;
+    if (dist != null && dist <= targetRadius && !state.exercise.locationFound) {
+      justFound = true;
+      state.exercise.locationFound = true;
+      state.exercise.solved = true;
+      stopExerciseTimer();
+      const { total, bonus } = awardExercisePoints(cp);
+      setExerciseFeedback(
+        `Gevonden! Je staat op de juiste plek 🎯${formatPointsSuffix(total, bonus)}`,
+        "success"
+      );
+      if (navigator.vibrate) {
+        try {
+          navigator.vibrate([100, 50, 150]);
+        } catch {
+          // Ignore
+        }
+      }
+      syncDemoButtons();
+    }
+
+    const radarBox = els.exerciseInteractive.querySelector(".location-radar-box");
+    const radarDistEl = els.exerciseInteractive.querySelector(".radar-distance");
+    const radarLabelEl = els.exerciseInteractive.querySelector(".radar-label");
+    const radarHintEl = els.exerciseInteractive.querySelector(".radar-hint");
+
+    if (radarBox && radarDistEl && radarLabelEl && radarHintEl) {
+      radarBox.classList.remove("temp-cold", "temp-lukewarm", "temp-warm", "temp-hot", "found");
+      if (state.exercise.locationFound) {
+        radarBox.classList.add("found");
+        radarLabelEl.textContent = "Fotoplek";
+        radarDistEl.textContent = "Gevonden! 🎯";
+        radarHintEl.textContent = "Top! Tik op Voltooien voor het volgende GPS-punt.";
+      } else {
+        const temp = getTemperatureScale(dist, targetRadius);
+        radarLabelEl.textContent = "Warm / koud";
+        if (temp) {
+          radarBox.classList.add(temp.cls);
+          radarDistEl.textContent = temp.badge;
+          radarHintEl.textContent = temp.hint;
+        } else {
+          radarDistEl.textContent = "Zoeken…";
+          radarHintEl.textContent = "Loop rond om de plek van de foto te vinden.";
+        }
+      }
+    }
+
+    updateCompleteButtonState();
+
+    // Auto-reopen the full popup if the user was viewing the map when they found the spot
+    if (justFound && els.modalExercise.classList.contains("hidden")) {
+      openExerciseModal(false);
+    }
+  }
+
+  function updateCompleteButtonState() {
+    const cp = currentCheckpoint();
+    if (!cp) return;
+    const type = cp.exerciseType || "text";
+
+    if (state.exercise.timedOut && !state.exercise.solved) {
+      els.btnCompleteExercise.classList.add("hidden");
+      els.btnPeekMap.classList.add("hidden");
+      els.btnSkipExercise.classList.add("hidden");
+      return;
+    }
+
+    els.btnCompleteExercise.classList.remove("hidden");
+    els.btnPeekMap.classList.toggle("hidden", type !== "location" || state.exercise.locationFound);
+
+    const canSkip = type !== "text" && !state.exercise.solved;
+    els.btnSkipExercise.classList.toggle("hidden", !canSkip);
+
+    if (type === "text") {
+      els.btnCompleteExercise.disabled = false;
+      els.btnCompleteExercise.textContent = "Voltooien";
+      return;
+    }
+
+    if (type === "multiple_choice") {
+      els.btnCompleteExercise.disabled = !state.exercise.solved;
+      els.btnCompleteExercise.textContent = state.exercise.solved
+        ? "Volgende locatie"
+        : "Kies eerst het juiste antwoord";
+      return;
+    }
+
+    if (type === "picture") {
+      els.btnCompleteExercise.disabled = !state.exercise.solved;
+      els.btnCompleteExercise.textContent = state.exercise.solved
+        ? "Voltooien"
+        : "Maak eerst een foto";
+      return;
+    }
+
+    if (type === "audio") {
+      els.btnCompleteExercise.disabled = !state.exercise.solved;
+      els.btnCompleteExercise.textContent = state.exercise.solved
+        ? "Voltooien"
+        : "Neem eerst audio op";
+      return;
+    }
+
+    if (type === "location") {
+      els.btnCompleteExercise.disabled = !state.exercise.locationFound;
+      els.btnCompleteExercise.textContent = state.exercise.locationFound
+        ? "Voltooien"
+        : "Zoek de plek op de foto";
+    }
+  }
+
+  function renderExerciseMedia(cp) {
+    if (!cp.mediaUrl) {
+      els.exerciseMedia.classList.add("hidden");
+      els.exerciseMedia.innerHTML = "";
+      return;
+    }
+    const kind =
+      cp.exerciseType === "location" || cp.exerciseType === "picture"
+        ? "image"
+        : cp.exerciseType === "audio"
+        ? "audio"
+        : cp.mediaType;
+
+    els.exerciseMedia.classList.remove("hidden");
+    if (kind === "audio") {
+      els.exerciseMedia.innerHTML = `<audio controls src="${escapeHtml(cp.mediaUrl)}"></audio>`;
+    } else {
+      els.exerciseMedia.innerHTML = `<img src="${escapeHtml(cp.mediaUrl)}" alt="Opdrachtafbeelding" />`;
+    }
+  }
+
+  function renderMultipleChoiceUI(cp) {
+    const options = Array.isArray(cp.options) ? cp.options : [];
+    const letters = "ABCDEFGH";
+    const list = document.createElement("div");
+    list.className = "mc-list";
+
+    options.forEach((optText, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mc-choice-btn";
+      if (state.exercise.solved && idx === cp.correctOptionIndex) {
+        btn.classList.add("correct");
+      }
+      btn.innerHTML = `<span class="mc-letter">${letters[idx] || idx + 1}</span><span>${escapeHtml(optText)}</span>`;
+
+      btn.addEventListener("click", () => {
+        if (state.exercise.solved || state.exercise.timedOut) return;
+        state.exercise.mcSelected = idx;
+        list.querySelectorAll(".mc-choice-btn").forEach((b) => {
+          b.classList.remove("wrong", "selected", "correct");
+        });
+
+        if (idx === cp.correctOptionIndex) {
+          btn.classList.add("correct");
+          state.exercise.solved = true;
+          stopExerciseTimer();
+          const { total, bonus } = awardExercisePoints(cp);
+          setExerciseFeedback(
+            `Goed antwoord! 🎉${formatPointsSuffix(total, bonus)}`,
+            "success"
+          );
+        } else {
+          btn.classList.add("wrong");
+          setExerciseFeedback("Helaas, dat is niet het juiste antwoord. Probeer het opnieuw.", "error");
+        }
+        updateCompleteButtonState();
+      });
+
+      list.appendChild(btn);
+    });
+
+    els.exerciseInteractive.innerHTML = "";
+    els.exerciseInteractive.appendChild(list);
+    els.exerciseInteractive.classList.remove("hidden");
+  }
+
+  function renderPictureChallengeUI() {
+    els.exerciseInteractive.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "capture-box";
+
+    if (state.exercise.photoObjectUrl) {
+      const img = document.createElement("img");
+      img.src = state.exercise.photoObjectUrl;
+      img.alt = "Gemaakte foto";
+      img.className = "capture-preview-img";
+      box.appendChild(img);
+    }
+
+    const label = document.createElement("label");
+    label.className = "btn btn-primary btn-block";
+    label.innerHTML = `<span>${state.exercise.photoObjectUrl ? "📷 Nieuwe foto maken" : "📷 Maak een foto"}</span>`;
+
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.setAttribute("capture", "environment");
+    input.hidden = true;
+
+    input.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (state.exercise.photoObjectUrl) {
+        URL.revokeObjectURL(state.exercise.photoObjectUrl);
+      }
+      state.exercise.photoObjectUrl = URL.createObjectURL(file);
+      state.exercise.solved = true;
+      stopExerciseTimer();
+      const { total, bonus } = awardExercisePoints(currentCheckpoint());
+      setExerciseFeedback(
+        `Foto vastgelegd!${formatPointsSuffix(total, bonus)}`,
+        "success"
+      );
+      renderPictureChallengeUI();
+      updateCompleteButtonState();
+    });
+
+    label.appendChild(input);
+    box.appendChild(label);
+    els.exerciseInteractive.appendChild(box);
+    els.exerciseInteractive.classList.remove("hidden");
+  }
+
+  function renderAudioChallengeUI() {
+    els.exerciseInteractive.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "capture-box";
+
+    const isRecording = Boolean(state.exercise.mediaRecorder);
+
+    if (state.exercise.audioObjectUrl && !isRecording) {
+      const audio = document.createElement("audio");
+      audio.controls = true;
+      audio.src = state.exercise.audioObjectUrl;
+      box.appendChild(audio);
+    }
+
+    if (isRecording) {
+      const rec = document.createElement("div");
+      rec.className = "rec-indicator";
+      rec.innerHTML = `<span class="rec-dot"></span><span id="rec-elapsed">Opnemen… ${formatClock(state.exercise.recordingSeconds)}</span>`;
+      box.appendChild(rec);
+
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "btn btn-danger btn-block";
+      stopBtn.textContent = "Opname stoppen";
+      stopBtn.addEventListener("click", () => {
+        stopAudioRecording();
+      });
+      box.appendChild(stopBtn);
+    } else {
+      const canRecord = Boolean(
+        navigator.mediaDevices &&
+          navigator.mediaDevices.getUserMedia &&
+          typeof window.MediaRecorder !== "undefined"
+      );
+
+      if (canRecord) {
+        const startBtn = document.createElement("button");
+        startBtn.type = "button";
+        startBtn.className = "btn btn-primary btn-block";
+        startBtn.textContent = state.exercise.audioObjectUrl
+          ? "🎙️ Opnieuw opnemen"
+          : "🎙️ Start opname";
+        startBtn.addEventListener("click", startMicrophoneRecording);
+        box.appendChild(startBtn);
+      }
+
+      // Fallback file picker in case microphone permission is restricted
+      const fallbackLabel = document.createElement("label");
+      fallbackLabel.className = "btn btn-ghost btn-sm";
+      fallbackLabel.innerHTML = "<span>Of kies een audiobestand</span>";
+      const fileInput = document.createElement("input");
+      fileInput.type = "file";
+      fileInput.accept = "audio/*";
+      fileInput.hidden = true;
+      fileInput.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        if (state.exercise.audioObjectUrl) {
+          URL.revokeObjectURL(state.exercise.audioObjectUrl);
+        }
+        state.exercise.audioObjectUrl = URL.createObjectURL(file);
+        state.exercise.solved = true;
+        stopExerciseTimer();
+        const { total, bonus } = awardExercisePoints(currentCheckpoint());
+        setExerciseFeedback(
+          `Audio toegevoegd!${formatPointsSuffix(total, bonus)}`,
+          "success"
+        );
+        renderAudioChallengeUI();
+        updateCompleteButtonState();
+      });
+      fallbackLabel.appendChild(fileInput);
+      box.appendChild(fallbackLabel);
+    }
+
+    els.exerciseInteractive.appendChild(box);
+    els.exerciseInteractive.classList.remove("hidden");
+  }
+
+  async function startMicrophoneRecording() {
+    setExerciseFeedback("", "");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.exercise.recordingStream = stream;
+      state.exercise.recordingChunks = [];
+      state.exercise.recordingSeconds = 0;
+
+      const recorder = new MediaRecorder(stream);
+      state.exercise.mediaRecorder = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          state.exercise.recordingChunks.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (state.exercise.recordingTimer) {
+          clearInterval(state.exercise.recordingTimer);
+          state.exercise.recordingTimer = null;
+        }
+        if (state.exercise.recordingStream) {
+          state.exercise.recordingStream.getTracks().forEach((t) => t.stop());
+          state.exercise.recordingStream = null;
+        }
+        state.exercise.mediaRecorder = null;
+
+        if (state.exercise.recordingChunks.length > 0) {
+          const blob = new Blob(state.exercise.recordingChunks, {
+            type: recorder.mimeType || "audio/webm",
+          });
+          if (state.exercise.audioObjectUrl) {
+            URL.revokeObjectURL(state.exercise.audioObjectUrl);
+          }
+          state.exercise.audioObjectUrl = URL.createObjectURL(blob);
+          state.exercise.solved = true;
+          stopExerciseTimer();
+          const { total, bonus } = awardExercisePoints(currentCheckpoint());
+          setExerciseFeedback(
+            `Audio opgenomen!${formatPointsSuffix(total, bonus)}`,
+            "success"
+          );
+        }
+        renderAudioChallengeUI();
+        updateCompleteButtonState();
+      };
+
+      recorder.start();
+      renderAudioChallengeUI();
+
+      state.exercise.recordingTimer = setInterval(() => {
+        state.exercise.recordingSeconds += 1;
+        const el = document.getElementById("rec-elapsed");
+        if (el) {
+          el.textContent = `Opnemen… ${formatClock(state.exercise.recordingSeconds)}`;
+        }
+      }, 1000);
+    } catch {
+      setExerciseFeedback(
+        "Microfoontoegang geweigerd of niet beschikbaar. Kies hieronder een audiobestand of sta microfoontoegang toe.",
+        "error"
+      );
+    }
+  }
+
+  function renderLocationChallengeUI() {
+    els.exerciseInteractive.innerHTML = `
+      <div class="location-radar-box">
+        <div class="radar-row">
+          <span class="radar-label">Warm / koud</span>
+          <span class="radar-distance">Zoeken…</span>
+        </div>
+        <p class="radar-hint">Loop rond om de plek van de foto te vinden.</p>
+      </div>
+    `;
+    els.exerciseInteractive.classList.remove("hidden");
+    updateLocationChallengeDistance();
   }
 
   // --- UI Flow Transitions ---
@@ -443,7 +1148,7 @@
     const target = currentCheckpoint();
     if (!target) return;
 
-    els.hudStepLabel.textContent = `Stop ${state.currentIndex + 1} of ${total}`;
+    els.hudStepLabel.textContent = `Punt ${state.currentIndex + 1} van ${total}`;
     const pct = Math.round((state.currentIndex / total) * 100);
     els.hudProgressFill.style.width = `${pct}%`;
 
@@ -460,13 +1165,14 @@
     els.screenStart.classList.add("hidden");
     els.screenComplete.classList.add("hidden");
     els.hudTop.classList.remove("hidden");
+    els.btnResetTop.classList.toggle("hidden", !isDemoMode);
     els.hudBottom.classList.remove("hidden");
     els.mapControls.classList.remove("hidden");
 
+    renderScoreHud(false);
     renderHud();
     startGpsTracking();
 
-    // Ensure Leaflet recalculates size cleanly inside iframes
     setTimeout(() => {
       if (map) {
         map.invalidateSize();
@@ -475,15 +1181,91 @@
     }, 100);
   }
 
-  function openExerciseModal() {
+  function openExerciseModal(forceReset = false) {
     const target = currentCheckpoint();
     if (!target) return;
     const total = state.route.checkpoints.length;
+    const type = target.exerciseType || "text";
 
-    els.exerciseBadge.textContent = `Arrived · Stop ${state.currentIndex + 1} of ${total}`;
+    const isFreshOpen = forceReset || state.exercise.index !== state.currentIndex;
+    if (isFreshOpen) {
+      resetExerciseState();
+      state.exercise.index = state.currentIndex;
+      if (type === "text") {
+        state.exercise.solved = true;
+      }
+    }
+
+    const typeLabels = {
+      text: "",
+      multiple_choice: "Meerkeuzevraag",
+      picture: "📷 Foto-opdracht",
+      audio: "🎙️ Audio-opdracht",
+      location: "🧭 Locatie-opdracht",
+    };
+
+    els.exerciseBadge.textContent = `📍 Aangekomen · Punt ${state.currentIndex + 1} van ${total}`;
+    if (typeLabels[type]) {
+      els.exerciseTypeKicker.textContent = typeLabels[type];
+      els.exerciseTypeKicker.classList.remove("hidden");
+    } else {
+      els.exerciseTypeKicker.classList.add("hidden");
+    }
+
     els.exerciseTitle.textContent = target.title;
     els.exerciseBody.textContent =
-      target.exercise || "You arrived at this location! Tap Complete to receive the next GPS point.";
+      target.exercise ||
+      "Je bent aangekomen op deze locatie! Voltooi de opdracht voor het volgende GPS-punt.";
+
+    renderExerciseMedia(target);
+    els.exerciseTimeoutBox.classList.toggle("hidden", !state.exercise.timedOut);
+
+    if (isFreshOpen) {
+      setExerciseFeedback("", "");
+    }
+
+    els.btnPeekMap.classList.toggle("hidden", type !== "location");
+
+    if (type === "multiple_choice") {
+      if (!state.exercise.timedOut) {
+        renderMultipleChoiceUI(target);
+      } else {
+        els.exerciseInteractive.classList.add("hidden");
+      }
+    } else if (type === "picture") {
+      if (!state.exercise.timedOut) {
+        renderPictureChallengeUI();
+      } else {
+        els.exerciseInteractive.classList.add("hidden");
+      }
+    } else if (type === "audio") {
+      if (!state.exercise.timedOut) {
+        renderAudioChallengeUI();
+      } else {
+        els.exerciseInteractive.classList.add("hidden");
+      }
+    } else if (type === "location") {
+      if (!state.exercise.timedOut || state.exercise.locationFound) {
+        renderLocationChallengeUI(target);
+      } else {
+        els.exerciseInteractive.classList.add("hidden");
+      }
+    } else {
+      els.exerciseInteractive.classList.add("hidden");
+      els.exerciseInteractive.innerHTML = "";
+    }
+
+    const isTimedAllowed = Boolean(target.timed) && type !== "text";
+    if (isTimedAllowed && isFreshOpen) {
+      startExerciseTimer(target.timeLimitSeconds || 60);
+    } else if (!isTimedAllowed) {
+      els.exerciseTimerPill.classList.add("hidden");
+    } else {
+      renderTimerPill();
+    }
+
+    updateCompleteButtonState();
+    syncDemoButtons();
     els.modalExercise.classList.remove("hidden");
   }
 
@@ -491,8 +1273,13 @@
     els.modalExercise.classList.add("hidden");
   }
 
-  function completeCurrentCheckpoint() {
+  function completeCurrentCheckpoint(skipped = false) {
+    const target = currentCheckpoint();
+    if (!skipped && target && (target.exerciseType || "text") === "text") {
+      awardExercisePoints(target);
+    }
     closeExerciseModal();
+    resetExerciseState();
     const total = state.route.checkpoints.length;
 
     if (state.currentIndex + 1 >= total) {
@@ -509,19 +1296,22 @@
     saveProgress();
     renderHud();
     fitTargetAndUser();
-    showToast(`Next GPS point unlocked (${state.currentIndex + 1} of ${total})`);
+    showToast(`Volgend GPS-punt ontgrendeld! (${state.currentIndex + 1} van ${total})`);
   }
 
   function showCompleteScreen() {
     stopGpsTracking();
+    resetExerciseState();
     els.hudTop.classList.add("hidden");
     els.hudBottom.classList.add("hidden");
     els.mapControls.classList.add("hidden");
     els.demoBar.classList.add("hidden");
     hideGpsError();
 
+    els.completeScoreText.textContent = `Eindscore: ${state.score} punten`;
     els.completeMessage.textContent =
-      state.route.completionMessage || "You visited every checkpoint and completed the route.";
+      state.route.completionMessage ||
+      "Goed gedaan! Je hebt alle punten bezocht en de route afgerond.";
     els.completeList.innerHTML = "";
 
     state.route.checkpoints.forEach((cp) => {
@@ -530,6 +1320,7 @@
       els.completeList.appendChild(li);
     });
 
+    els.btnPlayAgain.classList.toggle("hidden", !isDemoMode);
     els.btnChooseOtherRoute.classList.toggle(
       "hidden",
       Boolean(pinnedRouteId) || state.availableRoutes.length <= 1
@@ -539,6 +1330,7 @@
 
   function returnToStartScreen() {
     stopGpsTracking();
+    resetExerciseState();
     state.started = false;
     state.completed = false;
     state.userPos = null;
@@ -563,26 +1355,21 @@
   }
 
   function restartRoute() {
+    if (!isDemoMode) return;
     clearProgress();
+    resetExerciseState();
     state.currentIndex = 0;
+    state.score = 0;
     state.completed = false;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
     state.hasAutoFittedInitial = false;
     closeExerciseModal();
     enterActiveNavigation();
-    showToast("Route restarted");
+    showToast("Route opnieuw gestart");
   }
 
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  // --- Fullscreen (Native API + WordPress Parent Fallback for iOS Safari) ---
+  // --- Fullscreen (Native API + WordPress Parent Fallback voor iOS Safari) ---
 
   const isInIframe = (() => {
     try {
@@ -618,8 +1405,8 @@
       const compressIcon = btn.querySelector(".icon-compress");
       if (expandIcon) expandIcon.classList.toggle("hidden", active);
       if (compressIcon) compressIcon.classList.toggle("hidden", !active);
-      btn.title = active ? "Exit fullscreen" : "Enter fullscreen";
-      btn.setAttribute("aria-label", active ? "Exit fullscreen" : "Enter fullscreen");
+      btn.title = active ? "Volledig scherm sluiten" : "Volledig scherm";
+      btn.setAttribute("aria-label", active ? "Volledig scherm sluiten" : "Volledig scherm");
     });
 
     if (map) {
@@ -648,13 +1435,11 @@
   }
 
   async function toggleFullscreen() {
-    // If parent CSS-fullscreen is currently active, ask parent to exit
     if (parentFullscreenActive) {
       window.parent.postMessage({ type: "explore-toggle-fullscreen", active: false }, "*");
       return;
     }
 
-    // If native fullscreen is active, exit it
     if (isNativeFullscreen()) {
       try {
         if (document.exitFullscreen) {
@@ -663,12 +1448,11 @@
           document.webkitExitFullscreen();
         }
       } catch {
-        // Ignore exit errors
+        // Ignore
       }
       return;
     }
 
-    // Try native Fullscreen API first (works on Desktop + Android Chrome)
     if (supportsNativeFullscreen()) {
       try {
         const el = document.documentElement;
@@ -685,7 +1469,6 @@
       }
     }
 
-    // Fallback for iOS Safari / restricted iframes: ask WordPress embed wrapper to expand
     if (isInIframe) {
       window.parent.postMessage({ type: "explore-toggle-fullscreen", active: true }, "*");
     }
@@ -696,7 +1479,7 @@
   function formatRouteOptionLabel(item) {
     const cleanId = item.id.replace(/^route[-_]/i, "").replace(/[-_]+/g, " ");
     const prettyId = cleanId.charAt(0).toUpperCase() + cleanId.slice(1);
-    const stops = `${item.checkpointCount} ${item.checkpointCount === 1 ? "stop" : "stops"}`;
+    const stops = `${item.checkpointCount} ${item.checkpointCount === 1 ? "punt" : "punten"}`;
     if (item.title && item.title.toLowerCase() !== prettyId.toLowerCase()) {
       return `${prettyId} — ${item.title} (${stops})`;
     }
@@ -711,17 +1494,17 @@
       state.route = await res.json();
       state.routeId = state.route.id || routeId;
     } catch {
-      els.startTitle.textContent = "Unable to load route";
-      els.startDescription.textContent = "Please refresh the page or check your connection.";
+      els.startTitle.textContent = "Route laden mislukt";
+      els.startDescription.textContent = "Vernieuw de pagina of controleer je internetverbinding.";
       els.startActions.classList.add("hidden");
       return;
     }
 
     const checkpoints = state.route.checkpoints || [];
-    els.startTitle.textContent = state.route.title || "GPS Route";
+    els.startTitle.textContent = state.route.title || "GPS-route";
     els.startDescription.textContent = state.route.description || "";
-    els.startStopsBadge.textContent = `${checkpoints.length} GPS ${
-      checkpoints.length === 1 ? "Stop" : "Stops"
+    els.startStopsBadge.textContent = `📍 ${checkpoints.length} ${
+      checkpoints.length === 1 ? "GPS-punt" : "GPS-punten"
     }`;
 
     if (checkpoints.length === 0) {
@@ -741,9 +1524,11 @@
     const saved = loadProgress(state.route);
     state.currentIndex = saved.currentIndex;
     state.completed = saved.completed;
+    state.score = saved.score;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
     state.hasAutoFittedInitial = false;
+    renderScoreHud(false);
 
     els.startActions.classList.remove("hidden");
     els.btnStart.classList.remove("hidden");
@@ -755,14 +1540,14 @@
         showCompleteScreen();
         return;
       }
-      els.btnStart.textContent = "Play Route Again";
+      els.btnStart.textContent = isDemoMode ? "Route opnieuw spelen" : "Bekijk resultaat";
     } else if (saved.currentIndex > 0) {
       els.btnStart.classList.add("hidden");
-      els.btnResume.textContent = `Continue (Stop ${saved.currentIndex + 1} of ${checkpoints.length})`;
+      els.btnResume.textContent = `Verdergaan (Punt ${saved.currentIndex + 1} van ${checkpoints.length})`;
       els.btnResume.classList.remove("hidden");
-      els.btnRestartFromStart.classList.remove("hidden");
+      els.btnRestartFromStart.classList.toggle("hidden", !isDemoMode);
     } else {
-      els.btnStart.textContent = "Start Route";
+      els.btnStart.textContent = "Start route";
     }
   }
 
@@ -773,7 +1558,8 @@
         if (listRes.ok) {
           const summary = await listRes.json();
           state.availableRoutes = summary.routes || [];
-          state.routeId = summary.defaultRoute || (state.availableRoutes[0] && state.availableRoutes[0].id) || "";
+          state.routeId =
+            summary.defaultRoute || (state.availableRoutes[0] && state.availableRoutes[0].id) || "";
 
           if (state.availableRoutes.length > 1) {
             els.routePicker.innerHTML = "";
@@ -803,7 +1589,12 @@
 
   els.btnStart.addEventListener("click", () => {
     if (state.completed) {
-      restartRoute();
+      if (isDemoMode) {
+        restartRoute();
+      } else {
+        els.screenStart.classList.add("hidden");
+        showCompleteScreen();
+      }
       return;
     }
     enterActiveNavigation();
@@ -825,7 +1616,7 @@
     if (state.userPos && map) {
       map.setView([state.userPos.lat, state.userPos.lng], 17, { animate: true });
     } else {
-      showToast("Waiting for your GPS position…");
+      showToast("Wachten op je GPS-locatie…");
     }
   });
 
@@ -834,22 +1625,34 @@
   });
 
   els.btnOpenExercise.addEventListener("click", () => {
-    openExerciseModal();
+    openExerciseModal(false);
   });
 
   els.btnCloseExercise.addEventListener("click", () => {
     closeExerciseModal();
   });
 
+  els.btnPeekMap.addEventListener("click", () => {
+    closeExerciseModal();
+  });
+
   els.btnCompleteExercise.addEventListener("click", () => {
-    completeCurrentCheckpoint();
+    completeCurrentCheckpoint(false);
+  });
+
+  els.btnSkipExercise.addEventListener("click", () => {
+    completeCurrentCheckpoint(true);
+  });
+
+  els.btnSkipAfterTimeout.addEventListener("click", () => {
+    completeCurrentCheckpoint(true);
   });
 
   els.btnFullscreenTop.addEventListener("click", toggleFullscreen);
   els.btnFullscreenStart.addEventListener("click", toggleFullscreen);
 
   els.btnResetTop.addEventListener("click", () => {
-    if (window.confirm("Restart the route from Stop 1?")) {
+    if (window.confirm("Weet je zeker dat je de route vanaf punt 1 opnieuw wilt starten?")) {
       restartRoute();
     }
   });
@@ -867,6 +1670,19 @@
     if (!target) return;
     updateUserPosition(target.lat, target.lng, 5);
     map.setView([target.lat, target.lng], 17, { animate: true });
+  });
+
+  els.btnDemoPhotoSpot.addEventListener("click", () => {
+    const target = currentCheckpoint();
+    if (
+      !target ||
+      typeof target.targetLocationLat !== "number" ||
+      typeof target.targetLocationLng !== "number"
+    ) {
+      return;
+    }
+    updateUserPosition(target.targetLocationLat, target.targetLocationLng, 3);
+    map.setView([target.targetLocationLat, target.targetLocationLng], 18, { animate: true });
   });
 
   initFullscreenControls();

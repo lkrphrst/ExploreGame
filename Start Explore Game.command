@@ -12,14 +12,12 @@ echo "   GPS Explore Game - Local Launcher"
 echo "=========================================="
 echo ""
 
-# Check if already running on this port
-if python3 -c "import socket, sys; s = socket.socket(); s.settimeout(0.5); res = s.connect_ex(('127.0.0.1', ${PORT})); s.close(); sys.exit(0 if res == 0 else 1)"; then
-  echo "The server is already running on port ${PORT}!"
-  echo "Opening Admin Panel and Test Player in your browser..."
-  open "${URL_ADMIN}"
-  sleep 0.3
-  open "${URL_DEMO}"
-  exit 0
+# If an older server is already running on this port, restart it so code updates take effect
+EXISTING_PIDS=$(lsof -ti tcp:${PORT} 2>/dev/null)
+if [ -n "${EXISTING_PIDS}" ]; then
+  echo "Restarting existing server on port ${PORT}..."
+  kill ${EXISTING_PIDS} 2>/dev/null || true
+  sleep 0.6
 fi
 
 echo "Starting local server..."

@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="nl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>GPS Explore Route</title>
+  <title>GPS Ontdekkingstocht</title>
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -14,21 +14,25 @@
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Interactive Map Canvas -->
-    <div id="map" class="map-container" aria-label="Interactive GPS route map"></div>
+    <!-- Interactieve kaart -->
+    <div id="map" class="map-container" aria-label="Interactieve GPS-routekaart"></div>
 
-    <!-- Top Progress HUD (visible during active navigation) -->
+    <!-- Voortgangsbalk bovenin -->
     <header id="hud-top" class="hud-top hidden">
       <div class="progress-pill">
         <div class="progress-meta">
-          <span id="hud-step-label" class="step-label">Stop 1 of 3</span>
-          <span id="hud-gps-status" class="gps-badge">Locating…</span>
+          <span id="hud-step-label" class="step-label">Punt 1 van 3</span>
+          <span id="hud-gps-status" class="gps-badge">Zoeken…</span>
         </div>
         <div class="progress-track" aria-hidden="true">
           <div id="hud-progress-fill" class="progress-fill" style="width: 0%"></div>
         </div>
       </div>
-      <button id="btn-fullscreen-top" class="icon-btn hidden" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+      <div id="hud-score-pill" class="score-pill" aria-live="polite" title="Jouw score">
+        <span aria-hidden="true">⭐</span>
+        <span id="hud-score-value">0 pnt</span>
+      </div>
+      <button id="btn-fullscreen-top" class="icon-btn hidden" title="Volledig scherm" aria-label="Volledig scherm">
         <svg class="icon-expand" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M8 3H5a2 2 0 0 0-2 2v3" />
           <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
@@ -42,7 +46,7 @@
           <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
         </svg>
       </button>
-      <button id="btn-reset-top" class="icon-btn" title="Restart route" aria-label="Restart route">
+      <button id="btn-reset-top" class="icon-btn hidden" title="Route opnieuw starten" aria-label="Route opnieuw starten">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
           <path d="M3 3v5h5" />
@@ -50,22 +54,23 @@
       </button>
     </header>
 
-    <!-- Hidden Demo Bar (only rendered when URL has ?demo=1) -->
+    <!-- Verborgen testbalk (alleen zichtbaar met ?demo=1) -->
     <div id="demo-bar" class="demo-bar hidden">
-      <span class="demo-pill">TEST MODE</span>
-      <span class="demo-hint">Click map to move GPS</span>
-      <button id="btn-demo-arrive" class="demo-btn" type="button">Move to Target</button>
+      <span class="demo-pill">TESTMODUS</span>
+      <span class="demo-hint">Klik op kaart om te lopen</span>
+      <button id="btn-demo-arrive" class="demo-btn" type="button">Naar bestemming</button>
+      <button id="btn-demo-photo-spot" class="demo-btn demo-btn-purple hidden" type="button">Naar fotoplek</button>
     </div>
 
-    <!-- Map Floating Action Buttons -->
+    <!-- Kaartknoppen -->
     <div id="map-controls" class="map-controls hidden">
-      <button id="btn-center-user" class="fab-btn" title="Center on my location" aria-label="Center on my location">
+      <button id="btn-center-user" class="fab-btn" title="Centreer op mijn locatie" aria-label="Centreer op mijn locatie">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="3" />
           <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
         </svg>
       </button>
-      <button id="btn-center-target" class="fab-btn" title="Show target location" aria-label="Show target location">
+      <button id="btn-center-target" class="fab-btn" title="Toon bestemming" aria-label="Toon bestemming">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
           <circle cx="12" cy="10" r="3" />
@@ -73,41 +78,44 @@
       </button>
     </div>
 
-    <!-- GPS Error Banner -->
+    <!-- GPS-foutmelding -->
     <div id="gps-error-banner" class="error-banner hidden" role="alert">
       <div class="error-banner-text">
-        <strong id="gps-error-title">Location access needed</strong>
-        <p id="gps-error-message">Please enable GPS permissions in your browser to continue.</p>
+        <strong id="gps-error-title">Locatietoegang nodig</strong>
+        <p id="gps-error-message">Schakel GPS-toegang in via je browser om verder te gaan.</p>
       </div>
-      <button id="btn-retry-gps" class="btn btn-sm btn-primary" type="button">Retry</button>
+      <button id="btn-retry-gps" class="btn btn-sm btn-primary" type="button">Opnieuw</button>
     </div>
 
-    <!-- Bottom Navigation Card -->
+    <!-- Navigatiekaart onderin -->
     <section id="hud-bottom" class="hud-bottom hidden" aria-live="polite">
       <div id="target-card" class="target-card">
         <div class="target-card-header">
           <div class="target-info">
-            <span class="target-kicker">Current Destination</span>
-            <h2 id="target-title" class="target-title">Loading…</h2>
+            <span class="target-kicker">Huidige bestemming</span>
+            <h2 id="target-title" class="target-title">Laden…</h2>
           </div>
           <div id="distance-pill" class="distance-pill">-- m</div>
         </div>
-        <p id="target-hint" class="target-hint">Head toward the highlighted zone on the map to unlock the exercise.</p>
+        <p id="target-hint" class="target-hint">Loop naar de gemarkeerde zone op de kaart om de opdracht te openen.</p>
         <button id="btn-open-exercise" class="btn btn-success btn-block hidden" type="button">
-          Open Exercise
+          Opdracht openen
         </button>
       </div>
     </section>
 
-    <!-- Toast Notification -->
+    <!-- Melding (toast) -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-    <!-- Start / Welcome Overlay -->
+    <!-- Zwevende punten-animatie -->
+    <div id="points-float-layer" class="points-float-layer" aria-hidden="true"></div>
+
+    <!-- Startscherm -->
     <div id="screen-start" class="overlay-screen">
       <div class="card modal-card">
         <div class="badge-row badge-row-between">
-          <span class="route-badge" id="start-stops-badge">GPS Route</span>
-          <button id="btn-fullscreen-start" class="icon-btn icon-btn-subtle hidden" title="Toggle fullscreen" aria-label="Toggle fullscreen">
+          <span class="route-badge" id="start-stops-badge">📍 GPS-route</span>
+          <button id="btn-fullscreen-start" class="icon-btn icon-btn-subtle hidden" title="Volledig scherm" aria-label="Volledig scherm">
             <svg class="icon-expand" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3H5a2 2 0 0 0-2 2v3" />
               <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
@@ -122,57 +130,89 @@
             </svg>
           </button>
         </div>
-        <h1 id="start-title" class="screen-title">Loading route…</h1>
+        <h1 id="start-title" class="screen-title">Route laden…</h1>
         <p id="start-description" class="screen-desc"></p>
 
         <div id="route-picker-wrap" class="route-picker-wrap hidden">
-          <label for="route-picker" class="route-picker-label">Choose Route</label>
+          <label for="route-picker" class="route-picker-label">Kies een route</label>
           <select id="route-picker" class="route-picker-select"></select>
         </div>
 
         <div id="start-empty" class="empty-notice hidden">
-          No GPS checkpoints have been configured yet.
+          Er zijn nog geen GPS-punten ingesteld voor deze route.
         </div>
 
         <div id="start-actions" class="action-stack hidden">
           <button id="btn-start" class="btn btn-primary btn-lg btn-block" type="button">
-            Start Route
+            Start route
           </button>
           <button id="btn-resume" class="btn btn-primary btn-lg btn-block hidden" type="button">
-            Continue Route
+            Verdergaan
           </button>
           <button id="btn-restart-from-start" class="btn btn-ghost btn-block hidden" type="button">
-            Start Over
+            Opnieuw beginnen
           </button>
         </div>
         <p class="permission-note">
-          Your browser will ask for location access when you begin so we can guide you to each point.
+          Je browser vraagt om locatietoegang zodra je begint, zodat we je naar elk punt kunnen begeleiden.
         </p>
       </div>
     </div>
 
-    <!-- Exercise Modal (Unlocks on Arrival) -->
+    <!-- Opdracht-modal (opent bij aankomst) -->
     <div id="modal-exercise" class="overlay-screen modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exercise-title">
       <div class="card modal-card exercise-card">
         <div class="exercise-header">
-          <span id="exercise-badge" class="arrived-badge">Arrived · Stop 1 of 3</span>
-          <button id="btn-close-exercise" class="icon-btn icon-btn-subtle" title="View map" aria-label="View map">
+          <div class="exercise-header-badges">
+            <span id="exercise-badge" class="arrived-badge">📍 Aangekomen · Punt 1 van 3</span>
+            <span id="exercise-timer-pill" class="timer-pill hidden">⏱️ 01:00</span>
+          </div>
+          <button id="btn-close-exercise" class="icon-btn icon-btn-subtle" title="Bekijk op kaart" aria-label="Bekijk op kaart">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
+
+        <div id="exercise-type-kicker" class="exercise-type-kicker hidden"></div>
         <h2 id="exercise-title" class="screen-title"></h2>
+
+        <!-- Optionele afbeelding of audio bij de opdracht -->
+        <div id="exercise-media" class="exercise-media hidden"></div>
+
+        <!-- Opdrachttekst -->
         <div id="exercise-body" class="exercise-body"></div>
+
+        <!-- Timer verlopen melding -->
+        <div id="exercise-timeout-box" class="timeout-box hidden">
+          <strong>⏱️ De tijd is om!</strong>
+          <p>Je hebt de opdracht niet op tijd afgerond en krijgt hier 0 punten voor.</p>
+          <div class="timeout-actions">
+            <button id="btn-skip-after-timeout" class="btn btn-primary btn-block" type="button">Doorgaan naar volgend punt</button>
+          </div>
+        </div>
+
+        <!-- Interactieve opdrachtzone (Meerkeuze / Foto / Audio / Locatie) -->
+        <div id="exercise-interactive" class="exercise-interactive hidden"></div>
+
+        <!-- Feedbackbalk -->
+        <div id="exercise-feedback" class="exercise-feedback hidden" role="status"></div>
+
         <div class="action-stack">
           <button id="btn-complete-exercise" class="btn btn-success btn-lg btn-block" type="button">
-            Complete
+            Voltooien
+          </button>
+          <button id="btn-peek-map" class="btn btn-ghost btn-block hidden" type="button">
+            Bekijk kaart tijdens het zoeken
+          </button>
+          <button id="btn-skip-exercise" class="btn btn-text-muted btn-block hidden" type="button">
+            Overslaan
           </button>
         </div>
       </div>
     </div>
 
-    <!-- Route Complete Overlay -->
+    <!-- Route voltooid scherm -->
     <div id="screen-complete" class="overlay-screen hidden">
       <div class="card modal-card complete-card">
         <div class="complete-icon" aria-hidden="true">
@@ -180,15 +220,19 @@
             <polyline points="20 6 9 17 4 12" />
           </svg>
         </div>
-        <h1 class="screen-title">Route Complete!</h1>
+        <h1 class="screen-title">Route voltooid! 🎉</h1>
+        <div id="complete-score-banner" class="complete-score-banner">
+          <span aria-hidden="true">🏆</span>
+          <span id="complete-score-text">Eindscore: 0 punten</span>
+        </div>
         <p id="complete-message" class="screen-desc"></p>
         <ul id="complete-list" class="complete-list"></ul>
         <div class="action-stack">
-          <button id="btn-play-again" class="btn btn-primary btn-lg btn-block" type="button">
-            Restart Route
+          <button id="btn-play-again" class="btn btn-primary btn-lg btn-block hidden" type="button">
+            Opnieuw spelen
           </button>
           <button id="btn-choose-other-route" class="btn btn-ghost btn-block hidden" type="button">
-            Choose Another Route
+            Andere route kiezen
           </button>
         </div>
       </div>

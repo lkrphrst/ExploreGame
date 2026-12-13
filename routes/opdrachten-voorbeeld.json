@@ -1,0 +1,94 @@
+{
+  "title": "Opdrachten Voorbeeld",
+  "description": "Volg de kaart naar elk GPS-punt om de opdrachten te ontgrendelen.",
+  "completionMessage": "Goed gedaan! Je hebt alle punten van deze route voltooid.",
+  "checkpoints": [
+    {
+      "id": "cp-mxm1f0fa-q7s7",
+      "title": "Start",
+      "exercise": "Een goed begin is de helft! Loop door naar het volgende punt.",
+      "exerciseType": "text",
+      "lat": 52.085863,
+      "lng": 5.053394,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxm1hcot-7xyx",
+      "title": "Schapenweide",
+      "exercise": "Maak een foto van het schaap.",
+      "exerciseType": "picture",
+      "lat": 52.085031,
+      "lng": 5.054768,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxm1ie0t-bjra",
+      "title": "Einde voetpad",
+      "exercise": "Waarom wil je niet inbreken bij 62?",
+      "exerciseType": "multiple_choice",
+      "lat": 52.083772,
+      "lng": 5.05491,
+      "radius": 25,
+      "timed": true,
+      "timeLimitSeconds": 30,
+      "mediaType": "none",
+      "mediaUrl": "",
+      "options": [
+        "Ze hebben een waakhond.",
+        "Er hangt een camera systeem.",
+        "De bewoner heeft een shotgun."
+      ],
+      "correctOptionIndex": 1
+    },
+    {
+      "id": "cp-mxm1ktwt-6yzm",
+      "title": "De brug",
+      "exercise": "Zing een liedje met het woord \"Bridge\" of \"Brug\" erin.",
+      "exerciseType": "audio",
+      "lat": 52.08397,
+      "lng": 5.056162,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "audio",
+      "mediaUrl": "/media/1797178974-a544a1347b62.mp3"
+    },
+    {
+      "id": "cp-mxm1vceb-x12n",
+      "title": "Bankje",
+      "exercise": "Ga lekker zitten. Neem de tijd.",
+      "exerciseType": "text",
+      "lat": 52.085092,
+      "lng": 5.05672,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 30,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxm1zxd7-1ww3",
+      "title": "Peki wacht.",
+      "exercise": "Ga terug naar huis.",
+      "exerciseType": "location",
+      "lat": 52.084998,
+      "lng": 5.055865,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "image",
+      "mediaUrl": "/media/1797179118-ec19d584405f.jpeg",
+      "targetLocationLat": 52.085735,
+      "targetLocationLng": 5.052885,
+      "targetLocationRadius": 10
+    }
+  ]
+}

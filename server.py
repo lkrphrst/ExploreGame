@@ -22,24 +22,32 @@ import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = BASE_DIR / "public"
 ADMIN_DIR = BASE_DIR / "admin"
 
 BUNDLED_ROUTES_DIR = BASE_DIR / "routes"
+BUNDLED_MEDIA_DIR = BASE_DIR / "media"
 BUNDLED_LEGACY_FILE = BASE_DIR / "data" / "route.json"
 
 if "DATA_DIR" in os.environ:
     DATA_DIR = Path(os.environ["DATA_DIR"])
     ROUTES_DIR = Path(os.environ.get("ROUTES_DIR", str(DATA_DIR / "routes")))
+    MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", str(DATA_DIR / "media")))
 else:
     DATA_DIR = BASE_DIR / "data"
     ROUTES_DIR = Path(os.environ.get("ROUTES_DIR", str(BUNDLED_ROUTES_DIR)))
+    MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", str(BUNDLED_MEDIA_DIR)))
 
 ACTIVE_ROUTE_FILE = DATA_DIR / "active-route.json"
 ROUTE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+ALLOWED_EXERCISE_TYPES = ("text", "multiple_choice", "picture", "audio", "location")
+ALLOWED_MEDIA_TYPES = ("none", "image", "audio")
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".webm", ".aac"}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 
 DEFAULT_HOST = (
     "0.0.0.0"
@@ -188,6 +196,15 @@ def load_route(route_id: str = "") -> dict:
     return data
 
 
+def validate_media_url(url: str) -> str:
+    clean = str(url or "").strip()[:2000]
+    if not clean:
+        return ""
+    if clean.startswith("/media/") or clean.startswith("https://") or clean.startswith("http://"):
+        return clean
+    raise ValueError("Media URL must start with https://, http://, or /media/.")
+
+
 def validate_and_normalize_route(payload: dict) -> dict:
     if not isinstance(payload, dict):
         raise ValueError("Payload must be a JSON object.")
@@ -200,7 +217,7 @@ def validate_and_normalize_route(payload: dict) -> dict:
 
     description = str(payload.get("description", "")).strip()[:1000]
     completion_message = str(
-        payload.get("completionMessage", "You completed every checkpoint!")
+        payload.get("completionMessage", "Goed gedaan! Je hebt de hele route voltooid.")
     ).strip()[:1000]
 
     raw_checkpoints = payload.get("checkpoints")
@@ -225,7 +242,7 @@ def validate_and_normalize_route(payload: dict) -> dict:
             raise ValueError(f"Checkpoint #{idx + 1} coordinates are out of range.")
 
         try:
-            radius = int(round(float(cp.get("radius", 30))))
+            radius = int(round(float(cp.get("radius", 25))))
         except (TypeError, ValueError):
             raise ValueError(f"Checkpoint #{idx + 1} has an invalid trigger radius.")
 
@@ -237,21 +254,84 @@ def validate_and_normalize_route(payload: dict) -> dict:
         cp_id = str(cp.get("id", "")).strip() or f"cp-{idx + 1}-{secrets.token_hex(3)}"
         exercise = str(cp.get("exercise", "")).strip()[:2000]
 
-        checkpoints.append(
-            {
-                "id": cp_id,
-                "title": cp_title[:160],
-                "exercise": exercise,
-                "lat": round(lat, 6),
-                "lng": round(lng, 6),
-                "radius": radius,
-            }
-        )
+        exercise_type = str(cp.get("exerciseType", "text") or "text").strip().lower()
+        if exercise_type not in ALLOWED_EXERCISE_TYPES:
+            raise ValueError(f"Checkpoint #{idx + 1} has an unsupported exercise type.")
+
+        timed = False if exercise_type == "text" else bool(cp.get("timed", False))
+        try:
+            time_limit = int(round(float(cp.get("timeLimitSeconds", 60))))
+        except (TypeError, ValueError):
+            time_limit = 60
+        time_limit = max(5, min(3600, time_limit))
+
+        media_type = str(cp.get("mediaType", "none") or "none").strip().lower()
+        if media_type not in ALLOWED_MEDIA_TYPES:
+            media_type = "none"
+        media_url = validate_media_url(cp.get("mediaUrl", ""))
+        if not media_url:
+            media_type = "none"
+        elif exercise_type == "location":
+            media_type = "image"
+
+        normalized_cp = {
+            "id": cp_id,
+            "title": cp_title[:160],
+            "exercise": exercise,
+            "exerciseType": exercise_type,
+            "lat": round(lat, 6),
+            "lng": round(lng, 6),
+            "radius": radius,
+            "timed": timed,
+            "timeLimitSeconds": time_limit,
+            "mediaType": media_type,
+            "mediaUrl": media_url,
+        }
+
+        if exercise_type == "multiple_choice":
+            raw_opts = cp.get("options")
+            if not isinstance(raw_opts, list):
+                raise ValueError(f"Checkpoint #{idx + 1} multiple choice requires options.")
+            clean_opts = [str(o).strip()[:300] for o in raw_opts if str(o).strip()]
+            if len(clean_opts) < 2:
+                raise ValueError(
+                    f"Checkpoint #{idx + 1} multiple choice needs at least 2 answer options."
+                )
+            clean_opts = clean_opts[:8]
+            try:
+                correct_idx = int(cp.get("correctOptionIndex", 0))
+            except (TypeError, ValueError):
+                correct_idx = 0
+            if not (0 <= correct_idx < len(clean_opts)):
+                correct_idx = 0
+            normalized_cp["options"] = clean_opts
+            normalized_cp["correctOptionIndex"] = correct_idx
+
+        if exercise_type == "location":
+            raw_tlat = cp.get("targetLocationLat")
+            raw_tlng = cp.get("targetLocationLng")
+            try:
+                tlat = float(lat if raw_tlat in (None, "") else raw_tlat)
+                tlng = float(lng if raw_tlng in (None, "") else raw_tlng)
+            except (TypeError, ValueError):
+                raise ValueError(f"Checkpoint #{idx + 1} has invalid photo spot coordinates.")
+            if not (-90.0 <= tlat <= 90.0) or not (-180.0 <= tlng <= 180.0):
+                raise ValueError(f"Checkpoint #{idx + 1} photo spot coordinates are out of range.")
+            try:
+                tradius = int(round(float(cp.get("targetLocationRadius", 10))))
+            except (TypeError, ValueError):
+                tradius = 10
+            tradius = max(3, min(500, tradius))
+            normalized_cp["targetLocationLat"] = round(tlat, 6)
+            normalized_cp["targetLocationLng"] = round(tlng, 6)
+            normalized_cp["targetLocationRadius"] = tradius
+
+        checkpoints.append(normalized_cp)
 
     return {
         "title": title,
         "description": description,
-        "completionMessage": completion_message or "Route complete!",
+        "completionMessage": completion_message or "Route voltooid!",
         "checkpoints": checkpoints,
     }
 
@@ -348,7 +428,10 @@ class ExploreHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
         if frameable:
-            self.send_header("Permissions-Policy", "geolocation=*, fullscreen=*")
+            self.send_header(
+                "Permissions-Policy",
+                "geolocation=*, fullscreen=*, camera=*, microphone=*",
+            )
         else:
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
@@ -440,6 +523,18 @@ class ExploreHandler(BaseHTTPRequestHandler):
                 self._send_json(500, {"error": f"Failed to load route: {exc}"})
             return
 
+        # --- Uploaded Media Files ---
+        if path.startswith("/media/"):
+            rel = path[len("/media/") :]
+            file_path = safe_resolve(MEDIA_DIR, rel)
+            if not file_path and BUNDLED_MEDIA_DIR.exists():
+                file_path = safe_resolve(BUNDLED_MEDIA_DIR, rel)
+            if file_path:
+                self._send_file(file_path, frameable=True)
+                return
+            self._send_json(404, {"error": "Media file not found."})
+            return
+
         # --- Admin Static Files ---
         if path == "/admin" or path == "/admin/":
             file_path = ADMIN_DIR / "index.html"
@@ -512,6 +607,49 @@ class ExploreHandler(BaseHTTPRequestHandler):
                 200,
                 {"authenticated": False},
                 extra_headers=[("Set-Cookie", cookie_val)],
+            )
+            return
+
+        if path == "/api/admin/upload":
+            if not self._is_authenticated():
+                self._send_json(401, {"error": "Authentication required."})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self._send_json(400, {"error": "Invalid Content-Length."})
+                return
+            if length <= 0 or length > MAX_UPLOAD_BYTES:
+                self._send_json(400, {"error": "File is empty or exceeds the 10 MB limit."})
+                return
+
+            orig_name = Path(unquote(self.headers.get("X-Filename", "upload"))).name
+            ext = Path(orig_name).suffix.lower()
+            if ext in ALLOWED_IMAGE_EXTS:
+                media_kind = "image"
+            elif ext in ALLOWED_AUDIO_EXTS:
+                media_kind = "audio"
+            else:
+                self._send_json(
+                    400,
+                    {
+                        "error": "Unsupported file type. Upload JPG, PNG, WebP, GIF, MP3, WAV, M4A, OGG, or WebM."
+                    },
+                )
+                return
+
+            raw_bytes = self.rfile.read(length)
+            MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+            safe_name = f"{int(time.time())}-{secrets.token_hex(6)}{ext}"
+            target = MEDIA_DIR / safe_name
+            target.write_bytes(raw_bytes)
+            self._send_json(
+                200,
+                {
+                    "url": f"/media/{safe_name}",
+                    "mediaType": media_kind,
+                    "filename": safe_name,
+                },
             )
             return
 

@@ -1,6 +1,15 @@
 (() => {
   "use strict";
 
+  const DEFAULT_RADIUS = 25;
+  const EXERCISE_TYPE_LABELS = {
+    text: "Text",
+    multiple_choice: "Multiple Choice",
+    picture: "Picture",
+    audio: "Audio",
+    location: "Location (10m)",
+  };
+
   const state = {
     routesSummary: [],
     defaultRouteId: "",
@@ -13,6 +22,7 @@
     },
     selectedIndex: -1,
     addMode: true,
+    pickingPhotoSpot: false,
     dirty: false,
   };
 
@@ -50,7 +60,34 @@
     editorHeading: document.getElementById("editor-heading"),
     btnDeleteSelected: document.getElementById("btn-delete-selected"),
     cpTitle: document.getElementById("cp-title"),
+    cpExerciseType: document.getElementById("cp-exercise-type"),
+    cpExerciseLabel: document.getElementById("cp-exercise-label"),
     cpExercise: document.getElementById("cp-exercise"),
+    cpMediaPanel: document.getElementById("cp-media-panel"),
+    cpMediaHeading: document.getElementById("cp-media-heading"),
+    cpMediaTypeWrap: document.getElementById("cp-media-type-wrap"),
+    cpMediaType: document.getElementById("cp-media-type"),
+    cpMediaInputWrap: document.getElementById("cp-media-input-wrap"),
+    cpMediaUrlLabel: document.getElementById("cp-media-url-label"),
+    cpMediaUrl: document.getElementById("cp-media-url"),
+    cpMediaUploadLabel: document.getElementById("cp-media-upload-label"),
+    cpMediaFile: document.getElementById("cp-media-file"),
+    btnClearMedia: document.getElementById("btn-clear-media"),
+    cpMediaStatus: document.getElementById("cp-media-status"),
+    cpMediaPreview: document.getElementById("cp-media-preview"),
+    cpMcPanel: document.getElementById("cp-mc-panel"),
+    btnAddMcOption: document.getElementById("btn-add-mc-option"),
+    mcOptionsList: document.getElementById("mc-options-list"),
+    cpLocationPanel: document.getElementById("cp-location-panel"),
+    btnPickPhotoSpot: document.getElementById("btn-pick-photo-spot"),
+    cpTargetLat: document.getElementById("cp-target-lat"),
+    cpTargetLng: document.getElementById("cp-target-lng"),
+    cpTargetRadiusDisplay: document.getElementById("cp-target-radius-display"),
+    cpTargetRadius: document.getElementById("cp-target-radius"),
+    cpTimedPanel: document.getElementById("cp-timed-panel"),
+    cpTimed: document.getElementById("cp-timed"),
+    cpTimedSettings: document.getElementById("cp-timed-settings"),
+    cpTimeLimit: document.getElementById("cp-time-limit"),
     cpLat: document.getElementById("cp-lat"),
     cpLng: document.getElementById("cp-lng"),
     cpRadiusDisplay: document.getElementById("cp-radius-display"),
@@ -65,6 +102,7 @@
     mapHint: document.getElementById("map-hint"),
     modalEmbed: document.getElementById("modal-embed"),
     btnCloseEmbed: document.getElementById("btn-close-embed"),
+    embedUrlLabel: document.getElementById("embed-url-label"),
     embedUrlInput: document.getElementById("embed-url-input"),
     embedPinRoute: document.getElementById("embed-pin-route"),
     embedPinRouteName: document.getElementById("embed-pin-route-name"),
@@ -255,16 +293,21 @@
     const center = map ? map.getCenter() : { lat: 52.3728, lng: 4.8936 };
     const starter = {
       title: slug.replace(/^route[-_]/i, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-      description: "Follow the map to each GPS checkpoint to unlock exercises.",
-      completionMessage: "Great job! You completed every checkpoint on this route.",
+      description: "Volg de kaart naar elk GPS-punt om de opdrachten te ontgrendelen.",
+      completionMessage: "Goed gedaan! Je hebt alle punten van deze route voltooid.",
       checkpoints: [
         {
           id: generateId(),
-          title: "Stop 1",
-          exercise: "Welcome! Complete this exercise and tap Complete to unlock the next GPS point.",
+          title: "Punt 1",
+          exercise: "Welkom! Voer deze opdracht uit en tik op Voltooien voor het volgende punt.",
+          exerciseType: "text",
           lat: Number(center.lat.toFixed(6)),
           lng: Number(center.lng.toFixed(6)),
-          radius: 30,
+          radius: DEFAULT_RADIUS,
+          timed: false,
+          timeLimitSeconds: 60,
+          mediaType: "none",
+          mediaUrl: "",
         },
       ],
     };
@@ -331,20 +374,45 @@
     updateAddModeUI();
 
     map.on("click", (e) => {
+      if (state.pickingPhotoSpot) {
+        const cp = state.route.checkpoints[state.selectedIndex];
+        if (cp) {
+          cp.targetLocationLat = Number(e.latlng.lat.toFixed(6));
+          cp.targetLocationLng = Number(e.latlng.lng.toFixed(6));
+          state.pickingPhotoSpot = false;
+          setDirty(true);
+          updateAddModeUI();
+          renderEditor();
+          renderMap();
+          showToast("Photo spot location updated!");
+        }
+        return;
+      }
       if (!state.addMode) return;
       addCheckpointAt(e.latlng.lat, e.latlng.lng);
     });
   }
 
   function updateAddModeUI() {
-    els.btnToggleAddMode.classList.toggle("active", state.addMode);
+    els.btnToggleAddMode.classList.toggle("active", state.addMode && !state.pickingPhotoSpot);
     els.btnToggleAddMode.textContent = state.addMode
       ? "+ Click Map to Add: ON"
       : "+ Click Map to Add: OFF";
-    els.adminMap.classList.toggle("add-mode-cursor", state.addMode);
-    els.mapHint.textContent = state.addMode
-      ? "Click anywhere on the map to place a new GPS checkpoint. Drag pins to fine-tune positions."
-      : "Drag pins to adjust positions, or enable 'Click Map to Add' to place new checkpoints.";
+    els.adminMap.classList.toggle("add-mode-cursor", state.addMode || state.pickingPhotoSpot);
+    if (els.btnPickPhotoSpot) {
+      els.btnPickPhotoSpot.classList.toggle("btn-pick-active", state.pickingPhotoSpot);
+      els.btnPickPhotoSpot.textContent = state.pickingPhotoSpot
+        ? "Click Map Now… (Cancel)"
+        : "Pick Spot on Map";
+    }
+    if (state.pickingPhotoSpot) {
+      els.mapHint.textContent =
+        "Click the exact spot on the map where the reference photo was taken.";
+    } else {
+      els.mapHint.textContent = state.addMode
+        ? "Click anywhere on the map to place a new GPS checkpoint. Drag pins to fine-tune positions."
+        : "Drag pins to adjust positions, or enable 'Click Map to Add' to place new checkpoints.";
+    }
   }
 
   function renderMap() {
@@ -406,6 +474,64 @@
         setDirty(true);
         renderAll();
       });
+
+      // Render secondary photo spot pin for Location Challenge checkpoints
+      if (
+        cp.exerciseType === "location" &&
+        typeof cp.targetLocationLat === "number" &&
+        typeof cp.targetLocationLng === "number"
+      ) {
+        const tRadius = cp.targetLocationRadius || 10;
+        L.polyline(
+          [
+            [cp.lat, cp.lng],
+            [cp.targetLocationLat, cp.targetLocationLng],
+          ],
+          {
+            color: "#7c3aed",
+            weight: 2,
+            dashArray: "4 6",
+            opacity: isSelected ? 0.85 : 0.4,
+            interactive: false,
+          }
+        ).addTo(markersLayer);
+
+        L.circle([cp.targetLocationLat, cp.targetLocationLng], {
+          radius: tRadius,
+          color: "#7c3aed",
+          weight: 2,
+          fillColor: "#8b5cf6",
+          fillOpacity: isSelected ? 0.22 : 0.1,
+          interactive: false,
+        }).addTo(markersLayer);
+
+        const spotIcon = L.divIcon({
+          className: "",
+          html: `<div class="photo-spot-pin" title="Photo spot for Stop ${index + 1}">&#128247;</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+        });
+
+        const spotMarker = L.marker([cp.targetLocationLat, cp.targetLocationLng], {
+          icon: spotIcon,
+          draggable: true,
+          zIndexOffset: isSelected ? 600 : 120,
+        }).addTo(markersLayer);
+
+        spotMarker.on("click", (e) => {
+          L.DomEvent.stopPropagation(e);
+          selectCheckpoint(index);
+        });
+
+        spotMarker.on("dragend", (e) => {
+          const pos = e.target.getLatLng();
+          cp.targetLocationLat = Number(pos.lat.toFixed(6));
+          cp.targetLocationLng = Number(pos.lng.toFixed(6));
+          state.selectedIndex = index;
+          setDirty(true);
+          renderAll();
+        });
+      }
     });
   }
 
@@ -440,6 +566,11 @@
     els.checkpointEmpty.classList.toggle("hidden", cps.length > 0);
 
     cps.forEach((cp, index) => {
+      const typeKey = cp.exerciseType || "text";
+      const typeLabel = EXERCISE_TYPE_LABELS[typeKey] || "Text";
+      const timedTag = cp.timed
+        ? `<span class="cp-type-tag timed">&#9201; ${cp.timeLimitSeconds || 60}s</span>`
+        : "";
       const item = document.createElement("div");
       item.className = `cp-item ${index === state.selectedIndex ? "selected" : ""}`;
       item.innerHTML = `
@@ -447,6 +578,10 @@
         <div class="cp-info">
           <div class="cp-name">${escapeHtml(cp.title || `Stop ${index + 1}`)}</div>
           <div class="cp-coords">${cp.lat.toFixed(5)}, ${cp.lng.toFixed(5)} · ${cp.radius}m</div>
+          <div class="cp-meta-badges">
+            <span class="cp-type-tag">${escapeHtml(typeLabel)}</span>
+            ${timedTag}
+          </div>
         </div>
         <div class="cp-order-btns">
           <button class="mini-btn" data-action="up" title="Move up" ${index === 0 ? "disabled" : ""}>&uarr;</button>
@@ -468,6 +603,140 @@
     });
   }
 
+  function ensureCheckpointDefaults(cp) {
+    if (!cp.exerciseType) cp.exerciseType = "text";
+    if (typeof cp.timed !== "boolean") cp.timed = false;
+    if (!cp.timeLimitSeconds) cp.timeLimitSeconds = 60;
+    if (!cp.mediaType) cp.mediaType = cp.mediaUrl ? "image" : "none";
+    if (typeof cp.mediaUrl !== "string") cp.mediaUrl = "";
+
+    if (cp.exerciseType === "multiple_choice") {
+      if (!Array.isArray(cp.options) || cp.options.length < 2) {
+        cp.options = ["Optie A", "Optie B", "Optie C"];
+      }
+      if (
+        typeof cp.correctOptionIndex !== "number" ||
+        cp.correctOptionIndex < 0 ||
+        cp.correctOptionIndex >= cp.options.length
+      ) {
+        cp.correctOptionIndex = 0;
+      }
+    }
+
+    if (cp.exerciseType === "location") {
+      if (typeof cp.targetLocationLat !== "number" || Number.isNaN(cp.targetLocationLat)) {
+        cp.targetLocationLat = Number((cp.lat + 0.00018).toFixed(6));
+      }
+      if (typeof cp.targetLocationLng !== "number" || Number.isNaN(cp.targetLocationLng)) {
+        cp.targetLocationLng = Number((cp.lng + 0.00018).toFixed(6));
+      }
+      if (!cp.targetLocationRadius) cp.targetLocationRadius = 10;
+      if (cp.mediaUrl) cp.mediaType = "image";
+    }
+  }
+
+  function renderMcOptions(cp) {
+    els.mcOptionsList.innerHTML = "";
+    const letters = "ABCDEFGH";
+    (cp.options || []).forEach((optText, idx) => {
+      const row = document.createElement("div");
+      row.className = "mc-option-row";
+      row.innerHTML = `
+        <input type="radio" name="mc-correct" value="${idx}" ${cp.correctOptionIndex === idx ? "checked" : ""} title="Mark as correct answer" />
+        <span class="mc-option-letter">${letters[idx] || idx + 1}</span>
+        <input type="text" class="mc-opt-input" value="${escapeHtml(optText)}" placeholder="Answer option ${letters[idx] || idx + 1}" />
+        <button type="button" class="mini-btn mc-opt-del" title="Remove option" ${cp.options.length <= 2 ? "disabled" : ""}>&times;</button>
+      `;
+
+      row.querySelector('input[type="radio"]').addEventListener("change", () => {
+        cp.correctOptionIndex = idx;
+        setDirty(true);
+      });
+
+      row.querySelector(".mc-opt-input").addEventListener("input", (e) => {
+        cp.options[idx] = e.target.value;
+        setDirty(true);
+      });
+
+      row.querySelector(".mc-opt-del").addEventListener("click", () => {
+        if (cp.options.length <= 2) return;
+        cp.options.splice(idx, 1);
+        if (cp.correctOptionIndex >= cp.options.length) {
+          cp.correctOptionIndex = cp.options.length - 1;
+        }
+        setDirty(true);
+        renderMcOptions(cp);
+      });
+
+      els.mcOptionsList.appendChild(row);
+    });
+    els.btnAddMcOption.disabled = (cp.options || []).length >= 8;
+  }
+
+  function renderMediaPanel(cp) {
+    const type = cp.exerciseType || "text";
+    if (type === "text") {
+      els.cpMediaPanel.classList.add("hidden");
+      return;
+    }
+
+    els.cpMediaPanel.classList.remove("hidden");
+    els.cpMediaStatus.textContent = "";
+
+    if (type === "multiple_choice") {
+      els.cpMediaHeading.textContent = "Optional Question Media";
+      els.cpMediaTypeWrap.classList.remove("hidden");
+      els.cpMediaType.value = cp.mediaType || "none";
+      const showInput = cp.mediaType === "image" || cp.mediaType === "audio";
+      els.cpMediaInputWrap.classList.toggle("hidden", !showInput);
+      els.cpMediaUrlLabel.textContent = cp.mediaType === "audio" ? "Audio URL" : "Image URL";
+      els.cpMediaUploadLabel.textContent = cp.mediaType === "audio" ? "Upload Audio" : "Upload Image";
+      els.cpMediaFile.accept = cp.mediaType === "audio" ? "audio/*" : "image/*";
+    } else if (type === "location") {
+      els.cpMediaHeading.textContent = "Reference Photo (Location Challenge)";
+      els.cpMediaTypeWrap.classList.add("hidden");
+      els.cpMediaInputWrap.classList.remove("hidden");
+      els.cpMediaUrlLabel.textContent = "Photo URL";
+      els.cpMediaUploadLabel.textContent = "Upload Photo";
+      els.cpMediaFile.accept = "image/*";
+    } else if (type === "picture") {
+      els.cpMediaHeading.textContent = "Optional Example Image";
+      els.cpMediaTypeWrap.classList.add("hidden");
+      els.cpMediaInputWrap.classList.remove("hidden");
+      els.cpMediaUrlLabel.textContent = "Example Image URL (optional)";
+      els.cpMediaUploadLabel.textContent = "Upload Image";
+      els.cpMediaFile.accept = "image/*";
+    } else if (type === "audio") {
+      els.cpMediaHeading.textContent = "Optional Prompt Audio Clip";
+      els.cpMediaTypeWrap.classList.add("hidden");
+      els.cpMediaInputWrap.classList.remove("hidden");
+      els.cpMediaUrlLabel.textContent = "Prompt Audio URL (optional)";
+      els.cpMediaUploadLabel.textContent = "Upload Audio";
+      els.cpMediaFile.accept = "audio/*";
+    }
+
+    els.cpMediaUrl.value = cp.mediaUrl || "";
+    els.btnClearMedia.classList.toggle("hidden", !cp.mediaUrl);
+
+    if (cp.mediaUrl) {
+      const effectiveKind =
+        type === "audio"
+          ? "audio"
+          : type === "location" || type === "picture"
+          ? "image"
+          : cp.mediaType;
+      els.cpMediaPreview.classList.remove("hidden");
+      if (effectiveKind === "audio") {
+        els.cpMediaPreview.innerHTML = `<audio controls src="${escapeHtml(cp.mediaUrl)}"></audio>`;
+      } else {
+        els.cpMediaPreview.innerHTML = `<img src="${escapeHtml(cp.mediaUrl)}" alt="Media preview" />`;
+      }
+    } else {
+      els.cpMediaPreview.classList.add("hidden");
+      els.cpMediaPreview.innerHTML = "";
+    }
+  }
+
   function renderEditor() {
     const cp = state.route.checkpoints[state.selectedIndex];
     if (!cp) {
@@ -475,10 +744,53 @@
       return;
     }
 
+    ensureCheckpointDefaults(cp);
+
     els.editorSection.classList.remove("hidden");
     els.editorHeading.textContent = `Edit Stop #${state.selectedIndex + 1}`;
     els.cpTitle.value = cp.title;
+    els.cpExerciseType.value = cp.exerciseType;
     els.cpExercise.value = cp.exercise;
+
+    const promptLabels = {
+      text: "Exercise Prompt (shown on arrival)",
+      multiple_choice: "Question Text",
+      picture: "Picture Challenge Instructions",
+      audio: "Audio Challenge Instructions",
+      location: "Location Challenge Instructions",
+    };
+    els.cpExerciseLabel.textContent = promptLabels[cp.exerciseType] || promptLabels.text;
+
+    renderMediaPanel(cp);
+
+    // Multiple Choice panel
+    const isMc = cp.exerciseType === "multiple_choice";
+    els.cpMcPanel.classList.toggle("hidden", !isMc);
+    if (isMc) renderMcOptions(cp);
+
+    // Location Challenge panel
+    const isLoc = cp.exerciseType === "location";
+    els.cpLocationPanel.classList.toggle("hidden", !isLoc);
+    if (isLoc) {
+      els.cpTargetLat.value = cp.targetLocationLat;
+      els.cpTargetLng.value = cp.targetLocationLng;
+      els.cpTargetRadius.value = String(cp.targetLocationRadius || 10);
+      els.cpTargetRadiusDisplay.textContent = `${cp.targetLocationRadius || 10} m`;
+    } else if (state.pickingPhotoSpot) {
+      state.pickingPhotoSpot = false;
+      updateAddModeUI();
+    }
+
+    // Timed Challenge settings (hidden for plain text exercises)
+    const isText = cp.exerciseType === "text";
+    if (isText) {
+      cp.timed = false;
+    }
+    els.cpTimedPanel.classList.toggle("hidden", isText);
+    els.cpTimed.checked = Boolean(cp.timed);
+    els.cpTimedSettings.classList.toggle("hidden", isText || !cp.timed);
+    els.cpTimeLimit.value = String(cp.timeLimitSeconds || 60);
+
     els.cpLat.value = cp.lat;
     els.cpLng.value = cp.lng;
     els.cpRadiusDisplay.textContent = `${cp.radius} m`;
@@ -490,6 +802,8 @@
 
   function selectCheckpoint(index, panMap = false) {
     state.selectedIndex = index;
+    state.pickingPhotoSpot = false;
+    updateAddModeUI();
     renderCheckpointList();
     renderEditor();
     renderMap();
@@ -503,11 +817,16 @@
     const nextNum = state.route.checkpoints.length + 1;
     state.route.checkpoints.push({
       id: generateId(),
-      title: `Stop ${nextNum}`,
-      exercise: `You reached Stop ${nextNum}. Complete this exercise and tap Complete to continue.`,
+      title: `Punt ${nextNum}`,
+      exercise: `Je hebt punt ${nextNum} bereikt. Voltooi deze opdracht om verder te gaan.`,
+      exerciseType: "text",
       lat: Number(lat.toFixed(6)),
       lng: Number(lng.toFixed(6)),
-      radius: 30,
+      radius: DEFAULT_RADIUS,
+      timed: false,
+      timeLimitSeconds: 60,
+      mediaType: "none",
+      mediaUrl: "",
     });
     state.selectedIndex = state.route.checkpoints.length - 1;
     setDirty(true);
@@ -569,7 +888,7 @@
     if (embedMode === "simple") {
       els.embedSnippet.textContent = `<iframe
   src="${url}"
-  allow="geolocation; fullscreen"
+  allow="geolocation; fullscreen; camera; microphone"
   allowfullscreen
   style="width:100%;height:78vh;min-height:540px;border:0;border-radius:14px;overflow:hidden;display:block;"
   loading="lazy"
@@ -582,7 +901,7 @@
   <iframe
     id="explore-game-frame"
     src="${url}"
-    allow="geolocation; fullscreen"
+    allow="geolocation; fullscreen; camera; microphone"
     allowfullscreen
     style="width:100%;height:78vh;min-height:540px;border:0;border-radius:14px;overflow:hidden;display:block;"
     loading="lazy"
@@ -702,8 +1021,164 @@
     updateSelectedCheckpoint({ title: els.cpTitle.value });
   });
 
+  els.cpExerciseType.addEventListener("change", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    cp.exerciseType = els.cpExerciseType.value;
+    if (cp.exerciseType === "location") {
+      cp.mediaType = cp.mediaUrl ? "image" : "none";
+    } else if (cp.exerciseType === "picture") {
+      cp.mediaType = cp.mediaUrl ? "image" : "none";
+    } else if (cp.exerciseType === "audio") {
+      cp.mediaType = cp.mediaUrl ? "audio" : "none";
+    } else if (cp.exerciseType === "text") {
+      cp.mediaType = "none";
+      cp.mediaUrl = "";
+      cp.timed = false;
+    }
+    ensureCheckpointDefaults(cp);
+    setDirty(true);
+    renderCheckpointList();
+    renderEditor();
+    renderMap();
+  });
+
   els.cpExercise.addEventListener("input", () => {
     updateSelectedCheckpoint({ exercise: els.cpExercise.value });
+  });
+
+  els.cpMediaType.addEventListener("change", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    cp.mediaType = els.cpMediaType.value;
+    if (cp.mediaType === "none") {
+      cp.mediaUrl = "";
+    }
+    setDirty(true);
+    renderMediaPanel(cp);
+  });
+
+  els.cpMediaUrl.addEventListener("input", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    const val = els.cpMediaUrl.value.trim();
+    cp.mediaUrl = val;
+    if (!val) {
+      if (cp.exerciseType !== "multiple_choice") cp.mediaType = "none";
+    } else if (cp.exerciseType === "location" || cp.exerciseType === "picture") {
+      cp.mediaType = "image";
+    } else if (cp.exerciseType === "audio") {
+      cp.mediaType = "audio";
+    } else if (cp.mediaType === "none") {
+      cp.mediaType = "image";
+    }
+    setDirty(true);
+    renderMediaPanel(cp);
+  });
+
+  els.btnClearMedia.addEventListener("click", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    cp.mediaUrl = "";
+    if (cp.exerciseType !== "multiple_choice") {
+      cp.mediaType = "none";
+    }
+    setDirty(true);
+    renderMediaPanel(cp);
+  });
+
+  els.cpMediaFile.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!file || !cp) return;
+    els.cpMediaStatus.textContent = "Uploading…";
+    try {
+      const res = await fetch("/api/admin/upload", {
+        method: "POST",
+        headers: {
+          "Content-Type": file.type || "application/octet-stream",
+          "X-Filename": encodeURIComponent(file.name),
+        },
+        body: file,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Upload failed");
+        els.cpMediaStatus.textContent = "";
+        return;
+      }
+      cp.mediaUrl = data.url;
+      cp.mediaType = data.mediaType;
+      setDirty(true);
+      renderMediaPanel(cp);
+      showToast("Media uploaded!");
+    } catch {
+      showToast("Upload failed");
+      els.cpMediaStatus.textContent = "";
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  els.btnAddMcOption.addEventListener("click", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    if (!Array.isArray(cp.options)) cp.options = [];
+    if (cp.options.length >= 8) return;
+    const letters = "ABCDEFGH";
+    cp.options.push(`Optie ${letters[cp.options.length] || cp.options.length + 1}`);
+    setDirty(true);
+    renderMcOptions(cp);
+  });
+
+  els.btnPickPhotoSpot.addEventListener("click", () => {
+    state.pickingPhotoSpot = !state.pickingPhotoSpot;
+    updateAddModeUI();
+  });
+
+  els.cpTargetLat.addEventListener("change", () => {
+    const val = parseFloat(els.cpTargetLat.value);
+    if (!Number.isNaN(val) && val >= -90 && val <= 90) {
+      updateSelectedCheckpoint({ targetLocationLat: Number(val.toFixed(6)) });
+    }
+  });
+
+  els.cpTargetLng.addEventListener("change", () => {
+    const val = parseFloat(els.cpTargetLng.value);
+    if (!Number.isNaN(val) && val >= -180 && val <= 180) {
+      updateSelectedCheckpoint({ targetLocationLng: Number(val.toFixed(6)) });
+    }
+  });
+
+  els.cpTargetRadius.addEventListener("change", () => {
+    const val = Math.max(3, Math.min(500, Math.round(Number(els.cpTargetRadius.value) || 10)));
+    els.cpTargetRadius.value = String(val);
+    els.cpTargetRadiusDisplay.textContent = `${val} m`;
+    updateSelectedCheckpoint({ targetLocationRadius: val });
+  });
+
+  els.cpTimed.addEventListener("change", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp) return;
+    cp.timed = els.cpTimed.checked;
+    if (!cp.timeLimitSeconds) cp.timeLimitSeconds = 60;
+    els.cpTimedSettings.classList.toggle("hidden", !cp.timed);
+    setDirty(true);
+    renderCheckpointList();
+  });
+
+  els.cpTimeLimit.addEventListener("change", () => {
+    const val = Math.max(5, Math.min(3600, Math.round(Number(els.cpTimeLimit.value) || 60)));
+    els.cpTimeLimit.value = String(val);
+    updateSelectedCheckpoint({ timeLimitSeconds: val });
+  });
+
+  document.querySelectorAll(".preset-pills .mini-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const secs = Number(btn.dataset.seconds) || 60;
+      els.cpTimeLimit.value = String(secs);
+      updateSelectedCheckpoint({ timeLimitSeconds: secs });
+    });
   });
 
   els.cpLat.addEventListener("change", () => {
@@ -721,7 +1196,7 @@
   });
 
   function handleRadiusChange(rawVal) {
-    const parsed = Math.max(5, Math.min(5000, Math.round(Number(rawVal) || 30)));
+    const parsed = Math.max(5, Math.min(5000, Math.round(Number(rawVal) || DEFAULT_RADIUS)));
     els.cpRadiusDisplay.textContent = `${parsed} m`;
     els.cpRadiusNumber.value = String(parsed);
     els.cpRadiusRange.value = String(Math.min(200, Math.max(10, parsed)));
@@ -823,6 +1298,10 @@
 
   // WordPress Embed Modal
   els.btnEmbedCode.addEventListener("click", () => {
+    const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    els.embedUrlLabel.textContent = isLocal
+      ? "Public App URL (replace localhost with your live Render URL before pasting into WordPress)"
+      : "Public App URL (auto-detected — ready to copy)";
     els.embedUrlInput.value = window.location.origin;
     els.embedPinRouteName.textContent = state.currentRouteId || "default";
     updateEmbedSnippet();
