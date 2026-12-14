@@ -2,8 +2,18 @@
 <html lang="nl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="/manifest.json" />
   <title>GPS Ontdekkingstocht</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
   <link
     rel="stylesheet"
     href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -92,14 +102,16 @@
       <div id="target-card" class="target-card">
         <div class="target-card-header">
           <div class="target-info">
-            <span class="target-kicker">Huidige bestemming</span>
-            <h2 id="target-title" class="target-title">Laden…</h2>
+            <div class="target-title-row">
+              <span id="target-step-pill" class="soft-pill">1/3</span>
+              <h2 id="target-title" class="target-title">Laden…</h2>
+            </div>
           </div>
           <div id="distance-pill" class="distance-pill">-- m</div>
         </div>
         <p id="target-hint" class="target-hint">Loop naar de gemarkeerde zone op de kaart om de opdracht te openen.</p>
-        <button id="btn-open-exercise" class="btn btn-success btn-block hidden" type="button">
-          Opdracht openen
+        <button id="btn-open-exercise" class="btn btn-primary btn-block hidden" type="button">
+          Start opdracht
         </button>
       </div>
     </section>
@@ -111,10 +123,16 @@
     <div id="points-float-layer" class="points-float-layer" aria-hidden="true"></div>
 
     <!-- Startscherm -->
-    <div id="screen-start" class="overlay-screen">
-      <div class="card modal-card">
-        <div class="badge-row badge-row-between">
-          <span class="route-badge" id="start-stops-badge">📍 GPS-route</span>
+    <div id="screen-start" class="overlay-screen overlay-start">
+      <div class="card modal-card start-card">
+        <!-- Alleen zichtbaar in WhatsApp / Gmail / Outlook in-app browsers -->
+        <div id="inapp-banner" class="inapp-banner hidden" role="alert">
+          <strong>Open in Safari of Chrome</strong>
+          <p>Tik op ⋯ rechtsboven en kies <em>Open in browser</em>, zodat GPS, camera en foto's goed werken.</p>
+        </div>
+
+        <div class="start-top-row">
+          <span class="brand-kicker">AdEvents</span>
           <button id="btn-fullscreen-start" class="icon-btn icon-btn-subtle hidden" title="Volledig scherm" aria-label="Volledig scherm">
             <svg class="icon-expand" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3H5a2 2 0 0 0-2 2v3" />
@@ -130,52 +148,128 @@
             </svg>
           </button>
         </div>
-        <h1 id="start-title" class="screen-title">Route laden…</h1>
+
+        <h1 id="start-title" class="screen-title start-title">Route laden…</h1>
         <p id="start-description" class="screen-desc"></p>
 
+        <!-- Minimalistische route-samenvatting -->
+        <div id="start-stats" class="start-stats hidden" aria-label="Route-overzicht">
+          <div class="stat-item">
+            <span id="stat-distance" class="stat-value">~0 km</span>
+            <span class="stat-label">Afstand</span>
+          </div>
+          <div class="stat-divider" aria-hidden="true"></div>
+          <div class="stat-item">
+            <span id="stat-duration" class="stat-value">~0 min</span>
+            <span class="stat-label">Duur</span>
+          </div>
+          <div class="stat-divider" aria-hidden="true"></div>
+          <div class="stat-item">
+            <span id="stat-stops" class="stat-value">0</span>
+            <span class="stat-label">Punten</span>
+          </div>
+        </div>
+
         <div id="route-picker-wrap" class="route-picker-wrap hidden">
-          <label for="route-picker" class="route-picker-label">Kies een route</label>
-          <select id="route-picker" class="route-picker-select"></select>
+          <label for="route-picker" class="field-label">Route</label>
+          <select id="route-picker" class="clean-input"></select>
         </div>
 
         <div id="start-empty" class="empty-notice hidden">
           Er zijn nog geen GPS-punten ingesteld voor deze route.
         </div>
 
-        <div id="start-actions" class="action-stack hidden">
-          <button id="btn-start" class="btn btn-primary btn-lg btn-block" type="button">
-            Start route
-          </button>
-          <button id="btn-resume" class="btn btn-primary btn-lg btn-block hidden" type="button">
-            Verdergaan
-          </button>
-          <button id="btn-restart-from-start" class="btn btn-ghost btn-block hidden" type="button">
-            Opnieuw beginnen
-          </button>
+        <div id="start-form-body" class="start-form-body hidden">
+          <!-- Verplichte teamnaam -->
+          <div class="team-field">
+            <label for="team-name-input" class="field-label">Teamnaam</label>
+            <input
+              id="team-name-input"
+              class="clean-input"
+              type="text"
+              maxlength="40"
+              autocomplete="off"
+              placeholder="Bijv. De Speurders"
+              required
+            />
+            <p id="team-name-error" class="field-error hidden">Vul eerst jullie teamnaam in.</p>
+          </div>
+
+          <!-- Minimalistische voorbereidingscheck -->
+          <ul class="prep-list">
+            <li>
+              <span class="prep-emoji" aria-hidden="true">🔋</span>
+              <span><strong>Batterij &gt;50%</strong> — kies één teamtelefoon voor de hele tocht.</span>
+            </li>
+            <li>
+              <span class="prep-emoji" aria-hidden="true">🔊</span>
+              <span><strong>Geluid aan</strong> — nodig voor audio-opdrachten.</span>
+            </li>
+          </ul>
+          <p class="incognito-footnote">
+            Gebruik geen privé- of incognitomodus, anders gaan jullie foto's verloren.
+          </p>
+
+          <!-- Waarschuwing als gebruiker nog >500m van Punt 1 is -->
+          <div id="start-far-confirm" class="start-far-confirm hidden" role="alert">
+            <p id="start-far-message"></p>
+            <div class="start-far-actions">
+              <button id="btn-start-far-cancel" class="btn btn-ghost btn-sm" type="button">Annuleren</button>
+              <button id="btn-start-far-confirm" class="btn btn-primary btn-sm" type="button">Toch starten</button>
+            </div>
+          </div>
+
+          <div id="start-actions" class="action-stack">
+            <button id="btn-start" class="btn btn-primary btn-lg btn-block" type="button">
+              Start route
+            </button>
+            <button id="btn-resume" class="btn btn-primary btn-lg btn-block hidden" type="button">
+              Verdergaan
+            </button>
+            <button id="btn-restart-from-start" class="btn btn-ghost btn-block hidden" type="button">
+              Opnieuw beginnen
+            </button>
+          </div>
         </div>
-        <p class="permission-note">
-          Je browser vraagt om locatietoegang zodra je begint, zodat we je naar elk punt kunnen begeleiden.
-        </p>
       </div>
     </div>
 
-    <!-- Opdracht-modal (opent bij aankomst) -->
-    <div id="modal-exercise" class="overlay-screen modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exercise-title">
-      <div class="card modal-card exercise-card">
-        <div class="exercise-header">
-          <div class="exercise-header-badges">
-            <span id="exercise-badge" class="arrived-badge">📍 Aangekomen · Punt 1 van 3</span>
-            <span id="exercise-timer-pill" class="timer-pill hidden">⏱️ 01:00</span>
-          </div>
-          <button id="btn-close-exercise" class="icon-btn icon-btn-subtle" title="Bekijk op kaart" aria-label="Bekijk op kaart">
+    <!-- Aankomst-tussenstap (voordat opdracht & timer beginnen) -->
+    <div id="modal-arrival" class="overlay-screen modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="arrival-title">
+      <div class="card modal-card arrival-card">
+        <div class="arrival-header">
+          <h2 id="arrival-title" class="screen-title"></h2>
+          <button id="btn-close-arrival" class="icon-btn icon-btn-subtle" title="Bekijk kaart" aria-label="Bekijk kaart">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
         </div>
+        <p class="arrival-desc">Is jullie groepje compleet?</p>
+        <div id="arrival-timer-notice" class="arrival-timer-notice hidden"></div>
+        <div class="action-stack">
+          <button id="btn-start-exercise" class="btn btn-primary btn-lg btn-block" type="button">
+            Ja, toon opdracht
+          </button>
+        </div>
+      </div>
+    </div>
 
-        <div id="exercise-type-kicker" class="exercise-type-kicker hidden"></div>
-        <h2 id="exercise-title" class="screen-title"></h2>
+    <!-- Opdracht-modal (opent na Start opdracht) -->
+    <div id="modal-exercise" class="overlay-screen modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exercise-title">
+      <div class="card modal-card exercise-card">
+        <button id="btn-close-exercise" class="icon-btn icon-btn-subtle modal-close-corner" title="Bekijk op kaart" aria-label="Bekijk op kaart">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+
+        <div id="exercise-meta-row" class="exercise-meta-row hidden">
+          <span id="exercise-type-pill" class="soft-pill hidden"></span>
+          <span id="exercise-timer-pill" class="timer-pill hidden">⏱️ 01:00</span>
+        </div>
+
+        <h2 id="exercise-title" class="screen-title exercise-title"></h2>
 
         <!-- Optionele afbeelding of audio bij de opdracht -->
         <div id="exercise-media" class="exercise-media hidden"></div>

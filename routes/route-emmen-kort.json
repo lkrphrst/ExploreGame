@@ -1,7 +1,7 @@
 {
   "title": "Kleine Test Route Emmen",
-  "description": "Follow the map to each GPS checkpoint. When you arrive inside the marked zone, an exercise will unlock. Complete it to reveal your next destination.",
-  "completionMessage": "Great job! You visited every checkpoint and completed the route.",
+  "description": "Volg de kaart naar elk GPS-punt. Zodra je in de gemarkeerde zone bent, ontgrendel je een opdracht en speel je het volgende punt vrij.",
+  "completionMessage": "Goed gedaan! Jullie hebben alle punten bezocht en de route voltooid.",
   "published": false,
   "checkpoints": [
     {

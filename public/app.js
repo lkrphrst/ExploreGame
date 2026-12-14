@@ -5,6 +5,17 @@
   const POINTS_TEXT_COMPLETE = 25;
   const POINTS_CHALLENGE_BASE = 100;
   const POINTS_SPEED_BONUS_MAX = 50;
+  const POINTS_WRONG_PENALTY = 15;
+  const START_PROXIMITY_WARN_METERS = 500;
+  const STREET_FACTOR = 1.25;
+  const WALK_SPEED_KMH = 3.5;
+  const EXERCISE_MINUTES = {
+    text: 2.5,
+    multiple_choice: 3.5,
+    picture: 5.0,
+    audio: 4.5,
+    location: 6.5,
+  };
 
   const urlParams = new URLSearchParams(window.location.search);
   const isDemoMode = urlParams.get("demo") === "1";
@@ -14,6 +25,7 @@
     availableRoutes: [],
     routeId: pinnedRouteId,
     route: null,
+    teamName: "",
     currentIndex: 0,
     score: 0,
     started: false,
@@ -22,6 +34,7 @@
     watchId: null,
     arrivedForIndex: null,
     autoOpenedForIndex: null,
+    exerciseStartedForIndex: null,
     hasAutoFittedInitial: false,
 
     // Per-exercise interactive state
@@ -30,6 +43,7 @@
       solved: false,
       pointsAwarded: null,
       mcSelected: -1,
+      wrongAttempts: 0,
       photoObjectUrl: null,
       audioObjectUrl: null,
       locationFound: false,
@@ -67,6 +81,7 @@
     btnRetryGps: document.getElementById("btn-retry-gps"),
     hudBottom: document.getElementById("hud-bottom"),
     targetCard: document.getElementById("target-card"),
+    targetStepPill: document.getElementById("target-step-pill"),
     targetTitle: document.getElementById("target-title"),
     distancePill: document.getElementById("distance-pill"),
     targetHint: document.getElementById("target-hint"),
@@ -74,20 +89,37 @@
     toast: document.getElementById("toast"),
     pointsFloatLayer: document.getElementById("points-float-layer"),
     screenStart: document.getElementById("screen-start"),
-    startStopsBadge: document.getElementById("start-stops-badge"),
+    inappBanner: document.getElementById("inapp-banner"),
     startTitle: document.getElementById("start-title"),
     startDescription: document.getElementById("start-description"),
+    startStats: document.getElementById("start-stats"),
+    statDistance: document.getElementById("stat-distance"),
+    statDuration: document.getElementById("stat-duration"),
+    statStops: document.getElementById("stat-stops"),
     routePickerWrap: document.getElementById("route-picker-wrap"),
     routePicker: document.getElementById("route-picker"),
     startEmpty: document.getElementById("start-empty"),
+    startFormBody: document.getElementById("start-form-body"),
+    teamNameInput: document.getElementById("team-name-input"),
+    teamNameError: document.getElementById("team-name-error"),
+    startFarConfirm: document.getElementById("start-far-confirm"),
+    startFarMessage: document.getElementById("start-far-message"),
+    btnStartFarCancel: document.getElementById("btn-start-far-cancel"),
+    btnStartFarConfirm: document.getElementById("btn-start-far-confirm"),
     startActions: document.getElementById("start-actions"),
     btnStart: document.getElementById("btn-start"),
     btnResume: document.getElementById("btn-resume"),
     btnRestartFromStart: document.getElementById("btn-restart-from-start"),
+    modalArrival: document.getElementById("modal-arrival"),
+    arrivalTitle: document.getElementById("arrival-title"),
+    arrivalTimerNotice: document.getElementById("arrival-timer-notice"),
+    btnCloseArrival: document.getElementById("btn-close-arrival"),
+    btnStartExercise: document.getElementById("btn-start-exercise"),
     modalExercise: document.getElementById("modal-exercise"),
-    exerciseBadge: document.getElementById("exercise-badge"),
+    exerciseCard: document.querySelector("#modal-exercise .exercise-card"),
+    exerciseMetaRow: document.getElementById("exercise-meta-row"),
+    exerciseTypePill: document.getElementById("exercise-type-pill"),
     exerciseTimerPill: document.getElementById("exercise-timer-pill"),
-    exerciseTypeKicker: document.getElementById("exercise-type-kicker"),
     exerciseTitle: document.getElementById("exercise-title"),
     exerciseMedia: document.getElementById("exercise-media"),
     exerciseBody: document.getElementById("exercise-body"),
@@ -163,7 +195,7 @@
   }
 
   function loadProgress(route) {
-    const empty = { currentIndex: 0, completed: false, score: 0 };
+    const empty = { currentIndex: 0, completed: false, score: 0, teamName: "" };
     try {
       const raw = localStorage.getItem(storageKeyFor(route.id || state.routeId));
       if (!raw) return empty;
@@ -173,11 +205,12 @@
       }
       const total = route.checkpoints.length;
       const score = Math.max(0, Number(parsed.score) || 0);
+      const teamName = typeof parsed.teamName === "string" ? parsed.teamName.trim() : "";
       if (parsed.completed) {
-        return { currentIndex: total, completed: true, score };
+        return { currentIndex: total, completed: true, score, teamName };
       }
       const idx = Math.max(0, Math.min(Number(parsed.currentIndex) || 0, total - 1));
-      return { currentIndex: idx, completed: false, score };
+      return { currentIndex: idx, completed: false, score, teamName };
     } catch {
       return empty;
     }
@@ -193,6 +226,7 @@
           currentIndex: state.currentIndex,
           completed: state.completed,
           score: state.score,
+          teamName: state.teamName,
         })
       );
     } catch {
@@ -230,32 +264,30 @@
     spawnPointsPopup(amount);
   }
 
-  function awardExercisePoints(cp) {
-    if (state.exercise.pointsAwarded !== null) {
-      return { total: 0, bonus: 0 };
-    }
+  function calculateExercisePoints(cp) {
     if (state.exercise.timedOut) {
-      state.exercise.pointsAwarded = 0;
-      return { total: 0, bonus: 0 };
+      return 0;
     }
 
     const type = (cp && cp.exerciseType) || "text";
     if (type === "text") {
-      state.exercise.pointsAwarded = POINTS_TEXT_COMPLETE;
-      addScore(POINTS_TEXT_COMPLETE);
-      return { total: POINTS_TEXT_COMPLETE, bonus: 0 };
+      return POINTS_TEXT_COMPLETE;
     }
 
     let bonus = 0;
     if (cp && cp.timed) {
       const limit = Math.max(5, Number(cp.timeLimitSeconds) || 60);
       const remaining = Math.max(0, state.exercise.secondsRemaining);
-      bonus = Math.round((remaining / limit) * POINTS_SPEED_BONUS_MAX);
+      const rawSpeedBonus = Math.round((remaining / limit) * POINTS_SPEED_BONUS_MAX);
+      const penalty = (state.exercise.wrongAttempts || 0) * POINTS_WRONG_PENALTY;
+      bonus = Math.max(0, rawSpeedBonus - penalty);
     }
-    const total = POINTS_CHALLENGE_BASE + bonus;
-    state.exercise.pointsAwarded = total;
-    addScore(total);
-    return { total, bonus };
+    return POINTS_CHALLENGE_BASE + bonus;
+  }
+
+  function lockPendingExercisePoints(cp) {
+    if (state.exercise.pointsAwarded !== null) return;
+    state.exercise.pointsAwarded = calculateExercisePoints(cp);
   }
 
   function formatPointsSuffix(total, bonus) {
@@ -516,8 +548,11 @@
 
       els.distancePill.textContent = "Aangekomen!";
       els.targetCard.classList.add("arrived");
-      els.targetHint.textContent =
-        "Je bent in de zone! Voltooi de opdracht om het volgende punt te ontgrendelen.";
+      const hasStartedExercise = state.exerciseStartedForIndex === state.currentIndex;
+      els.targetHint.textContent = hasStartedExercise
+        ? "Je bent in de zone! Voltooi de opdracht om het volgende punt te ontgrendelen."
+        : "Je bent in de zone! Wacht tot de groep compleet is en start de opdracht.";
+      els.btnOpenExercise.textContent = hasStartedExercise ? "Opdracht openen" : "Start opdracht";
       els.btnOpenExercise.classList.remove("hidden");
 
       if (newlyArrived) {
@@ -533,7 +568,7 @@
 
       if (state.autoOpenedForIndex !== state.currentIndex) {
         state.autoOpenedForIndex = state.currentIndex;
-        openExerciseModal();
+        openArrivalModal();
       }
     } else {
       els.distancePill.textContent = formatDistance(distance);
@@ -542,7 +577,7 @@
           const spotDist = getDistanceToPhotoSpot(target);
           const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
           els.targetHint.textContent = temp
-            ? `Doelplek: ${temp.badge} — ${temp.hint}`
+            ? `${temp.badge} — ${temp.hint}`
             : "Zoek de juiste plek in de buurt.";
         } else {
           els.targetHint.textContent =
@@ -615,6 +650,7 @@
     state.exercise.solved = false;
     state.exercise.pointsAwarded = null;
     state.exercise.mcSelected = -1;
+    state.exercise.wrongAttempts = 0;
     state.exercise.locationFound = false;
     state.exercise.secondsRemaining = 0;
     state.exercise.timedOut = false;
@@ -753,11 +789,8 @@
       state.exercise.locationFound = true;
       state.exercise.solved = true;
       stopExerciseTimer();
-      const { total, bonus } = awardExercisePoints(cp);
-      setExerciseFeedback(
-        `Gevonden! Je staat op de juiste plek 🎯${formatPointsSuffix(total, bonus)}`,
-        "success"
-      );
+      lockPendingExercisePoints(cp);
+      setExerciseFeedback("", "");
       if (navigator.vibrate) {
         try {
           navigator.vibrate([100, 50, 150]);
@@ -777,12 +810,14 @@
       radarBox.classList.remove("temp-cold", "temp-lukewarm", "temp-warm", "temp-hot", "found");
       if (state.exercise.locationFound) {
         radarBox.classList.add("found");
-        radarLabelEl.textContent = "Doelplek";
+        radarLabelEl.classList.add("hidden");
         radarDistEl.textContent = "Gevonden! 🎯";
-        radarHintEl.textContent = "Top! Tik op Voltooien voor het volgende GPS-punt.";
+        radarHintEl.classList.add("hidden");
       } else {
         const temp = getTemperatureScale(dist, targetRadius);
+        radarLabelEl.classList.remove("hidden");
         radarLabelEl.textContent = "Warm / koud";
+        radarHintEl.classList.remove("hidden");
         if (temp) {
           radarBox.classList.add(temp.cls);
           radarDistEl.textContent = temp.badge;
@@ -905,14 +940,13 @@
           btn.classList.add("correct");
           state.exercise.solved = true;
           stopExerciseTimer();
-          const { total, bonus } = awardExercisePoints(cp);
-          setExerciseFeedback(
-            `Goed antwoord! 🎉${formatPointsSuffix(total, bonus)}`,
-            "success"
-          );
+          lockPendingExercisePoints(cp);
+          setExerciseFeedback("Goed antwoord! 🎉", "success");
         } else {
-          btn.classList.add("wrong");
-          setExerciseFeedback("Helaas, dat is niet het juiste antwoord. Probeer het opnieuw.", "error");
+          btn.classList.add("wrong", "wrong-used");
+          btn.disabled = true;
+          state.exercise.wrongAttempts += 1;
+          setExerciseFeedback("Helaas, probeer het opnieuw.", "error");
         }
         updateCompleteButtonState();
       });
@@ -957,11 +991,8 @@
       state.exercise.photoObjectUrl = URL.createObjectURL(file);
       state.exercise.solved = true;
       stopExerciseTimer();
-      const { total, bonus } = awardExercisePoints(currentCheckpoint());
-      setExerciseFeedback(
-        `Foto vastgelegd!${formatPointsSuffix(total, bonus)}`,
-        "success"
-      );
+      lockPendingExercisePoints(currentCheckpoint());
+      setExerciseFeedback("Foto vastgelegd!", "success");
       renderPictureChallengeUI();
       updateCompleteButtonState();
     });
@@ -1035,11 +1066,8 @@
         state.exercise.audioObjectUrl = URL.createObjectURL(file);
         state.exercise.solved = true;
         stopExerciseTimer();
-        const { total, bonus } = awardExercisePoints(currentCheckpoint());
-        setExerciseFeedback(
-          `Audio toegevoegd!${formatPointsSuffix(total, bonus)}`,
-          "success"
-        );
+        lockPendingExercisePoints(currentCheckpoint());
+        setExerciseFeedback("Audio toegevoegd!", "success");
         renderAudioChallengeUI();
         updateCompleteButtonState();
       });
@@ -1089,11 +1117,8 @@
           state.exercise.audioObjectUrl = URL.createObjectURL(blob);
           state.exercise.solved = true;
           stopExerciseTimer();
-          const { total, bonus } = awardExercisePoints(currentCheckpoint());
-          setExerciseFeedback(
-            `Audio opgenomen!${formatPointsSuffix(total, bonus)}`,
-            "success"
-          );
+          lockPendingExercisePoints(currentCheckpoint());
+          setExerciseFeedback("Audio opgenomen!", "success");
         }
         renderAudioChallengeUI();
         updateCompleteButtonState();
@@ -1152,6 +1177,7 @@
     const pct = Math.round((state.currentIndex / total) * 100);
     els.hudProgressFill.style.width = `${pct}%`;
 
+    els.targetStepPill.textContent = `${state.currentIndex + 1}/${total}`;
     els.targetTitle.textContent = target.title;
     els.targetCard.classList.toggle("arrived", state.arrivedForIndex === state.currentIndex);
     els.btnOpenExercise.classList.toggle("hidden", state.arrivedForIndex !== state.currentIndex);
@@ -1181,6 +1207,40 @@
     }, 100);
   }
 
+  function formatTimeLimitLabel(seconds) {
+    const s = Math.max(5, Math.round(Number(seconds) || 60));
+    if (s < 60) return `${s} sec`;
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return rem === 0 ? `${mins} min` : `${mins} min ${rem} sec`;
+  }
+
+  function openArrivalModal() {
+    const target = currentCheckpoint();
+    if (!target) return;
+    if (state.exerciseStartedForIndex === state.currentIndex) {
+      openExerciseModal(false);
+      return;
+    }
+    els.arrivalTitle.textContent = target.title;
+
+    const isTimed = Boolean(target.timed) && (target.exerciseType || "text") !== "text";
+    if (isTimed) {
+      els.arrivalTimerNotice.textContent = `⏱️ Getimede opdracht · ${formatTimeLimitLabel(
+        target.timeLimitSeconds || 60
+      )}`;
+      els.arrivalTimerNotice.classList.remove("hidden");
+    } else {
+      els.arrivalTimerNotice.classList.add("hidden");
+    }
+
+    els.modalArrival.classList.remove("hidden");
+  }
+
+  function closeArrivalModal() {
+    els.modalArrival.classList.add("hidden");
+  }
+
   function openExerciseModal(forceReset = false) {
     const target = currentCheckpoint();
     if (!target) return;
@@ -1196,21 +1256,32 @@
       }
     }
 
-    const typeLabels = {
-      text: "",
-      multiple_choice: "Meerkeuzevraag",
-      picture: "📷 Foto-opdracht",
-      audio: "🎙️ Audio-opdracht",
-      location: "🧭 Locatie-opdracht",
+    const typeMeta = {
+      text: null,
+      multiple_choice: { label: "Meerkeuze", cls: "pill-mc" },
+      picture: { label: "📷 Foto-opdracht", cls: "pill-picture" },
+      audio: { label: "🎙️ Audio-opdracht", cls: "pill-audio" },
+      location: { label: "🧭 Locatie-opdracht", cls: "pill-location" },
     };
 
-    els.exerciseBadge.textContent = `📍 Aangekomen · Punt ${state.currentIndex + 1} van ${total}`;
-    if (typeLabels[type]) {
-      els.exerciseTypeKicker.textContent = typeLabels[type];
-      els.exerciseTypeKicker.classList.remove("hidden");
-    } else {
-      els.exerciseTypeKicker.classList.add("hidden");
+    const meta = typeMeta[type];
+    const isTimedAllowed = Boolean(target.timed) && type !== "text";
+
+    if (els.exerciseCard) {
+      els.exerciseCard.className =
+        type === "text"
+          ? "card modal-card exercise-card"
+          : `card modal-card exercise-card theme-colored theme-${type}`;
     }
+
+    if (meta) {
+      els.exerciseTypePill.textContent = meta.label;
+      els.exerciseTypePill.className = `soft-pill ${meta.cls}`;
+    } else {
+      els.exerciseTypePill.className = "soft-pill hidden";
+    }
+
+    els.exerciseMetaRow.classList.toggle("hidden", !meta && !isTimedAllowed);
 
     els.exerciseTitle.textContent = target.title;
     els.exerciseBody.textContent =
@@ -1255,7 +1326,6 @@
       els.exerciseInteractive.innerHTML = "";
     }
 
-    const isTimedAllowed = Boolean(target.timed) && type !== "text";
     if (isTimedAllowed && isFreshOpen) {
       startExerciseTimer(target.timeLimitSeconds || 60);
     } else if (!isTimedAllowed) {
@@ -1275,11 +1345,20 @@
 
   function completeCurrentCheckpoint(skipped = false) {
     const target = currentCheckpoint();
-    if (!skipped && target && (target.exerciseType || "text") === "text") {
-      awardExercisePoints(target);
+    let earnedPoints = 0;
+    if (!skipped && target) {
+      if (state.exercise.pointsAwarded !== null) {
+        earnedPoints = state.exercise.pointsAwarded;
+      } else {
+        earnedPoints = calculateExercisePoints(target);
+      }
     }
+
     closeExerciseModal();
     resetExerciseState();
+    if (earnedPoints > 0) {
+      addScore(earnedPoints);
+    }
     const total = state.route.checkpoints.length;
 
     if (state.currentIndex + 1 >= total) {
@@ -1293,6 +1372,7 @@
     state.currentIndex += 1;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
+    state.exerciseStartedForIndex = null;
     saveProgress();
     renderHud();
     fitTargetAndUser();
@@ -1301,6 +1381,7 @@
 
   function showCompleteScreen() {
     stopGpsTracking();
+    closeArrivalModal();
     resetExerciseState();
     els.hudTop.classList.add("hidden");
     els.hudBottom.classList.add("hidden");
@@ -1308,7 +1389,9 @@
     els.demoBar.classList.add("hidden");
     hideGpsError();
 
-    els.completeScoreText.textContent = `Eindscore: ${state.score} punten`;
+    els.completeScoreText.textContent = state.teamName
+      ? `${state.teamName} · ${state.score} punten`
+      : `Eindscore: ${state.score} punten`;
     els.completeMessage.textContent =
       state.route.completionMessage ||
       "Goed gedaan! Je hebt alle punten bezocht en de route afgerond.";
@@ -1323,7 +1406,7 @@
     els.btnPlayAgain.classList.toggle("hidden", !isDemoMode);
     els.btnChooseOtherRoute.classList.toggle(
       "hidden",
-      Boolean(pinnedRouteId) || state.availableRoutes.length <= 1
+      !isDemoMode || Boolean(pinnedRouteId) || state.availableRoutes.length <= 1
     );
     els.screenComplete.classList.remove("hidden");
   }
@@ -1363,7 +1446,9 @@
     state.completed = false;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
+    state.exerciseStartedForIndex = null;
     state.hasAutoFittedInitial = false;
+    closeArrivalModal();
     closeExerciseModal();
     enterActiveNavigation();
     showToast("Route opnieuw gestart");
@@ -1395,6 +1480,28 @@
 
   function isAnyFullscreen() {
     return isNativeFullscreen() || parentFullscreenActive;
+  }
+
+  function enterFullscreenIfSupported() {
+    if (isAnyFullscreen()) return;
+    if (supportsNativeFullscreen()) {
+      try {
+        const el = document.documentElement;
+        if (el.requestFullscreen) {
+          el.requestFullscreen().catch(() => {});
+          return;
+        }
+        if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+          return;
+        }
+      } catch {
+        // Ignore if browser rejects fullscreen
+      }
+    }
+    if (isInIframe) {
+      window.parent.postMessage({ type: "explore-toggle-fullscreen", active: true }, "*");
+    }
   }
 
   function syncFullscreenButtons() {
@@ -1474,6 +1581,120 @@
     }
   }
 
+  // --- Intro Helpers: In-App Browser, Route Stats, Team Name & Proximity Check ---
+
+  function detectInAppBrowser() {
+    const ua = navigator.userAgent || "";
+    const isKnownInApp = /WhatsApp|FBAN|FBAV|Instagram|Line\/|LinkedInApp|Snapchat|GSA\/|Outlook/i.test(
+      ua
+    );
+    const isIosWebView = /iPhone|iPad|iPod/i.test(ua) && !/Safari/i.test(ua);
+    if (els.inappBanner) {
+      els.inappBanner.classList.toggle("hidden", !(isKnownInApp || isIosWebView));
+    }
+  }
+
+  function formatDurationDutch(totalMinutes) {
+    const mins = Math.max(5, Math.round(totalMinutes / 5) * 5);
+    if (mins < 60) return `~${mins} min`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? `~${h} uur` : `~${h}u ${m}m`;
+  }
+
+  function renderStartStats(checkpoints) {
+    if (!checkpoints || checkpoints.length === 0) {
+      els.startStats.classList.add("hidden");
+      return;
+    }
+    let straightMeters = 0;
+    for (let i = 0; i < checkpoints.length - 1; i++) {
+      straightMeters += haversineMeters(
+        checkpoints[i].lat,
+        checkpoints[i].lng,
+        checkpoints[i + 1].lat,
+        checkpoints[i + 1].lng
+      );
+    }
+    const estKm = (straightMeters * STREET_FACTOR) / 1000;
+    const walkMins = (estKm / WALK_SPEED_KMH) * 60;
+    let taskMins = 0;
+    checkpoints.forEach((cp) => {
+      taskMins += EXERCISE_MINUTES[cp.exerciseType || "text"] || 3.5;
+    });
+
+    els.statDistance.textContent =
+      estKm < 0.1 ? "<0,1 km" : `~${estKm.toFixed(1).replace(".", ",")} km`;
+    els.statDuration.textContent = formatDurationDutch(walkMins + taskMins);
+    els.statStops.textContent = String(checkpoints.length);
+    els.startStats.classList.remove("hidden");
+  }
+
+  function validateTeamName() {
+    const name = (els.teamNameInput.value || "").trim();
+    if (!name) {
+      els.teamNameError.classList.remove("hidden");
+      els.teamNameInput.focus();
+      return false;
+    }
+    els.teamNameError.classList.add("hidden");
+    state.teamName = name;
+    saveProgress();
+    return true;
+  }
+
+  function handleStartRouteClick(isResume = false) {
+    if (!validateTeamName()) return;
+
+    // Automatically request fullscreen in the same user tap (Android Chrome / Desktop / iframe)
+    enterFullscreenIfSupported();
+
+    els.startFarConfirm.classList.add("hidden");
+
+    const firstStop = state.route && state.route.checkpoints && state.route.checkpoints[0];
+    if (isResume || isDemoMode || !firstStop || !("geolocation" in navigator)) {
+      enterActiveNavigation();
+      return;
+    }
+
+    // Fresh real-GPS start: check distance to Stop 1 so players don't accidentally start at home
+    const origLabel = els.btnStart.textContent;
+    els.btnStart.disabled = true;
+    els.btnStart.textContent = "Locatie controleren…";
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        els.btnStart.disabled = false;
+        els.btnStart.textContent = origLabel;
+        const dist = haversineMeters(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          firstStop.lat,
+          firstStop.lng
+        );
+        state.userPos = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        };
+        if (dist > START_PROXIMITY_WARN_METERS) {
+          els.startFarMessage.textContent = `Je bent nog ${formatDistance(
+            dist
+          )} van het startpunt (${firstStop.title}). Weet je zeker dat je de route nu al wilt starten?`;
+          els.startFarConfirm.classList.remove("hidden");
+          return;
+        }
+        enterActiveNavigation();
+      },
+      () => {
+        els.btnStart.disabled = false;
+        els.btnStart.textContent = origLabel;
+        enterActiveNavigation();
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+    );
+  }
+
   // --- Bootstrap & Route Loading ---
 
   function formatRouteOptionLabel(item) {
@@ -1496,20 +1717,21 @@
     } catch {
       els.startTitle.textContent = "Route laden mislukt";
       els.startDescription.textContent = "Vernieuw de pagina of controleer je internetverbinding.";
-      els.startActions.classList.add("hidden");
+      els.startFormBody.classList.add("hidden");
+      els.startStats.classList.add("hidden");
       return;
     }
 
     const checkpoints = state.route.checkpoints || [];
     els.startTitle.textContent = state.route.title || "GPS-route";
     els.startDescription.textContent = state.route.description || "";
-    els.startStopsBadge.textContent = `📍 ${checkpoints.length} ${
-      checkpoints.length === 1 ? "GPS-punt" : "GPS-punten"
-    }`;
+    renderStartStats(checkpoints);
+    els.startFarConfirm.classList.add("hidden");
+    els.teamNameError.classList.add("hidden");
 
     if (checkpoints.length === 0) {
       els.startEmpty.classList.remove("hidden");
-      els.startActions.classList.add("hidden");
+      els.startFormBody.classList.add("hidden");
       if (!map) initMap(52.3702, 4.8952);
       return;
     }
@@ -1525,12 +1747,15 @@
     state.currentIndex = saved.currentIndex;
     state.completed = saved.completed;
     state.score = saved.score;
+    state.teamName = saved.teamName || "";
+    els.teamNameInput.value = state.teamName;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
+    state.exerciseStartedForIndex = null;
     state.hasAutoFittedInitial = false;
     renderScoreHud(false);
 
-    els.startActions.classList.remove("hidden");
+    els.startFormBody.classList.remove("hidden");
     els.btnStart.classList.remove("hidden");
     els.btnResume.classList.add("hidden");
     els.btnRestartFromStart.classList.add("hidden");
@@ -1552,7 +1777,7 @@
   }
 
   async function bootstrap() {
-    if (!pinnedRouteId) {
+    if (isDemoMode && !pinnedRouteId) {
       try {
         const listRes = await fetch("/api/routes", { cache: "no-store" });
         if (listRes.ok) {
@@ -1587,6 +1812,22 @@
     loadSelectedRoute(els.routePicker.value, { showCompleteIfDone: false });
   });
 
+  els.teamNameInput.addEventListener("input", () => {
+    if (els.teamNameInput.value.trim()) {
+      els.teamNameError.classList.add("hidden");
+    }
+  });
+
+  els.btnStartFarCancel.addEventListener("click", () => {
+    els.startFarConfirm.classList.add("hidden");
+  });
+
+  els.btnStartFarConfirm.addEventListener("click", () => {
+    els.startFarConfirm.classList.add("hidden");
+    enterFullscreenIfSupported();
+    enterActiveNavigation();
+  });
+
   els.btnStart.addEventListener("click", () => {
     if (state.completed) {
       if (isDemoMode) {
@@ -1597,11 +1838,11 @@
       }
       return;
     }
-    enterActiveNavigation();
+    handleStartRouteClick(false);
   });
 
   els.btnResume.addEventListener("click", () => {
-    enterActiveNavigation();
+    handleStartRouteClick(true);
   });
 
   els.btnRestartFromStart.addEventListener("click", () => {
@@ -1625,6 +1866,21 @@
   });
 
   els.btnOpenExercise.addEventListener("click", () => {
+    if (state.exerciseStartedForIndex === state.currentIndex) {
+      openExerciseModal(false);
+    } else {
+      openArrivalModal();
+    }
+  });
+
+  els.btnCloseArrival.addEventListener("click", () => {
+    closeArrivalModal();
+  });
+
+  els.btnStartExercise.addEventListener("click", () => {
+    state.exerciseStartedForIndex = state.currentIndex;
+    closeArrivalModal();
+    els.btnOpenExercise.textContent = "Opdracht openen";
     openExerciseModal(false);
   });
 
@@ -1685,6 +1941,7 @@
     map.setView([target.targetLocationLat, target.targetLocationLng], 18, { animate: true });
   });
 
+  detectInAppBrowser();
   initFullscreenControls();
   bootstrap();
 })();
