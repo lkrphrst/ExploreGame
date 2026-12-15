@@ -57,6 +57,8 @@ DEFAULT_HOST = (
 HOST = os.environ.get("HOST", DEFAULT_HOST)
 PORT = int(os.environ.get("PORT", "8000"))
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD") or "admin123"
+MAPTILER_KEY = os.environ.get("MAPTILER_KEY", "").strip()
+MAPTILER_STYLE = os.environ.get("MAPTILER_STYLE", "openstreetmap").strip() or "openstreetmap"
 SESSION_COOKIE_NAME = "explore_admin_session"
 SESSION_TTL_SECONDS = 60 * 60 * 12  # 12 hours
 
@@ -92,6 +94,30 @@ def is_valid_session(token: str) -> bool:
 
 def is_valid_route_id(route_id: str) -> bool:
     return bool(route_id and ROUTE_ID_RE.match(route_id))
+
+
+def build_map_config() -> dict:
+    if MAPTILER_KEY:
+        return {
+            "provider": "maptiler",
+            "style": MAPTILER_STYLE,
+            "tileUrl": (
+                f"https://api.maptiler.com/maps/{MAPTILER_STYLE}/256/{{z}}/{{x}}/{{y}}@2x.jpg"
+                f"?key={MAPTILER_KEY}"
+            ),
+            "tileAttribution": (
+                '&copy; <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noopener">MapTiler</a> '
+                '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+            ),
+            "maxZoom": 20,
+        }
+    return {
+        "provider": "osm",
+        "style": "osm-standard",
+        "tileUrl": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "tileAttribution": "&copy; OpenStreetMap contributors",
+        "maxZoom": 19,
+    }
 
 
 def ensure_routes_seeded() -> None:
@@ -441,7 +467,7 @@ class ExploreHandler(BaseHTTPRequestHandler):
         if frameable:
             self.send_header(
                 "Permissions-Policy",
-                "geolocation=*, fullscreen=*, camera=*, microphone=*",
+                "geolocation=*, fullscreen=*, camera=*, microphone=*, accelerometer=*, gyroscope=*, magnetometer=*",
             )
         else:
             self.send_header("X-Frame-Options", "DENY")
@@ -456,7 +482,7 @@ class ExploreHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         parsed = urlparse(self.path)
-        if parsed.path in ("/api/route", "/api/routes"):
+        if parsed.path in ("/api/route", "/api/routes", "/api/config"):
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
@@ -476,6 +502,14 @@ class ExploreHandler(BaseHTTPRequestHandler):
             return
 
         # --- Public APIs ---
+        if path == "/api/config":
+            self._send_json(
+                200,
+                build_map_config(),
+                extra_headers=[("Access-Control-Allow-Origin", "*")],
+            )
+            return
+
         if path == "/api/routes":
             try:
                 qs = parse_qs(parsed.query)

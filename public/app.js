@@ -2,11 +2,16 @@
   "use strict";
 
   const STORAGE_PREFIX = "explore_game_progress_v1:";
+  const SYNC_QUEUE_KEY = "explore_game_sync_queue_v1";
   const POINTS_TEXT_COMPLETE = 25;
   const POINTS_CHALLENGE_BASE = 100;
   const POINTS_SPEED_BONUS_MAX = 50;
   const POINTS_WRONG_PENALTY = 15;
   const START_PROXIMITY_WARN_METERS = 500;
+  const GPS_DRIFT_FAILSAFE_MS = 90 * 1000;
+  const GPS_DRIFT_CHECKPOINT_MAX_METERS = 60;
+  const GPS_DRIFT_LOCATION_MAX_METERS = 35;
+  const HEADING_SMOOTHING_ALPHA = 0.25;
   const STREET_FACTOR = 1.25;
   const WALK_SPEED_KMH = 3.5;
   const EXERCISE_MINUTES = {
@@ -20,8 +25,15 @@
   const urlParams = new URLSearchParams(window.location.search);
   const isDemoMode = urlParams.get("demo") === "1";
   const pinnedRouteId = (urlParams.get("route") || "").trim();
+  const sessionToken = (urlParams.get("session") || "").trim();
 
   const state = {
+    mapConfig: {
+      provider: "osm",
+      tileUrl: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      tileAttribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    },
     availableRoutes: [],
     routeId: pinnedRouteId,
     route: null,
@@ -32,6 +44,17 @@
     completed: false,
     userPos: null, // { lat, lng, accuracy }
     watchId: null,
+    heading: null, // Smoothed degrees clockwise from North (0..360)
+    hasAbsoluteCompass: false,
+    hasCompassReading: false,
+    compassListening: false,
+    compassPermissionRequested: false,
+    checkpointDriftStartMs: null,
+    checkpointDriftUnlocked: false,
+    locationDriftStartMs: null,
+    locationDriftUnlocked: false,
+    driftInterval: null,
+    wasOffline: false,
     arrivedForIndex: null,
     autoOpenedForIndex: null,
     exerciseStartedForIndex: null,
@@ -75,6 +98,7 @@
     mapControls: document.getElementById("map-controls"),
     btnCenterUser: document.getElementById("btn-center-user"),
     btnCenterTarget: document.getElementById("btn-center-target"),
+    offlineBanner: document.getElementById("offline-banner"),
     gpsErrorBanner: document.getElementById("gps-error-banner"),
     gpsErrorTitle: document.getElementById("gps-error-title"),
     gpsErrorMessage: document.getElementById("gps-error-message"),
@@ -85,7 +109,10 @@
     targetTitle: document.getElementById("target-title"),
     distancePill: document.getElementById("distance-pill"),
     targetHint: document.getElementById("target-hint"),
+    targetTimerNotice: document.getElementById("target-timer-notice"),
     btnOpenExercise: document.getElementById("btn-open-exercise"),
+    btnGpsDriftArrive: document.getElementById("btn-gps-drift-arrive"),
+    btnLocationDriftFound: document.getElementById("btn-location-drift-found"),
     toast: document.getElementById("toast"),
     pointsFloatLayer: document.getElementById("points-float-layer"),
     screenStart: document.getElementById("screen-start"),
@@ -110,11 +137,6 @@
     btnStart: document.getElementById("btn-start"),
     btnResume: document.getElementById("btn-resume"),
     btnRestartFromStart: document.getElementById("btn-restart-from-start"),
-    modalArrival: document.getElementById("modal-arrival"),
-    arrivalTitle: document.getElementById("arrival-title"),
-    arrivalTimerNotice: document.getElementById("arrival-timer-notice"),
-    btnCloseArrival: document.getElementById("btn-close-arrival"),
-    btnStartExercise: document.getElementById("btn-start-exercise"),
     modalExercise: document.getElementById("modal-exercise"),
     exerciseCard: document.querySelector("#modal-exercise .exercise-card"),
     exerciseMetaRow: document.getElementById("exercise-meta-row"),
@@ -131,6 +153,9 @@
     btnCompleteExercise: document.getElementById("btn-complete-exercise"),
     btnPeekMap: document.getElementById("btn-peek-map"),
     btnSkipExercise: document.getElementById("btn-skip-exercise"),
+    skipConfirmBox: document.getElementById("skip-confirm-box"),
+    btnSkipCancel: document.getElementById("btn-skip-cancel"),
+    btnSkipConfirm: document.getElementById("btn-skip-confirm"),
     screenComplete: document.getElementById("screen-complete"),
     completeScoreText: document.getElementById("complete-score-text"),
     completeMessage: document.getElementById("complete-message"),
@@ -328,9 +353,9 @@
       attributionControl: true,
     }).setView([initialLat, initialLng], 15);
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap contributors",
+    L.tileLayer(state.mapConfig.tileUrl, {
+      maxZoom: state.mapConfig.maxZoom || 19,
+      attribution: state.mapConfig.tileAttribution || "&copy; OpenStreetMap contributors",
     }).addTo(map);
 
     completedLayerGroup = L.layerGroup().addTo(map);
@@ -390,20 +415,159 @@
     }).addTo(map);
   }
 
+  function applyUserHeadingTransform() {
+    if (!userMarker) return;
+    const markerEl = userMarker.getElement();
+    if (!markerEl) return;
+    const cone = markerEl.querySelector(".user-heading-cone");
+    if (!cone) return;
+    if (state.heading === null || Number.isNaN(state.heading)) {
+      cone.classList.add("hidden");
+      return;
+    }
+    cone.classList.remove("hidden");
+    cone.style.setProperty("--heading", `${state.heading.toFixed(1)}deg`);
+  }
+
+  function updateHeading(rawDeg) {
+    if (rawDeg == null || Number.isNaN(rawDeg)) return;
+    const normalized = ((rawDeg % 360) + 360) % 360;
+    if (state.heading === null) {
+      state.heading = normalized;
+    } else {
+      let delta = normalized - state.heading;
+      if (delta > 180) delta -= 360;
+      if (delta < -180) delta += 360;
+      state.heading = (((state.heading + delta * HEADING_SMOOTHING_ALPHA) % 360) + 360) % 360;
+    }
+    applyUserHeadingTransform();
+  }
+
+  function getScreenOrientationAngle() {
+    if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === "number") {
+      return window.screen.orientation.angle;
+    }
+    if (typeof window.orientation === "number") {
+      return window.orientation;
+    }
+    return 0;
+  }
+
+  function handleDeviceOrientation(event) {
+    if (!state.started || state.completed || isDemoMode) return;
+
+    // iOS Safari provides magnetic/true heading clockwise from North
+    if (typeof event.webkitCompassHeading === "number" && !Number.isNaN(event.webkitCompassHeading)) {
+      if (typeof event.webkitCompassAccuracy === "number" && event.webkitCompassAccuracy < 0) {
+        return;
+      }
+      state.hasAbsoluteCompass = true;
+      state.hasCompassReading = true;
+      updateHeading(event.webkitCompassHeading + getScreenOrientationAngle());
+      return;
+    }
+
+    // Android Chrome / standard absolute orientation
+    if (typeof event.alpha === "number" && !Number.isNaN(event.alpha)) {
+      const isAbsoluteEvent =
+        event.type === "deviceorientationabsolute" || event.absolute === true;
+      if (isAbsoluteEvent) {
+        state.hasAbsoluteCompass = true;
+      } else if (state.hasAbsoluteCompass) {
+        // Ignore relative readings once absolute compass is active
+        return;
+      } else {
+        // Skip uncalibrated relative orientation; rely on GPS course when moving
+        return;
+      }
+      state.hasCompassReading = true;
+      const heading = 360 - event.alpha + getScreenOrientationAngle();
+      updateHeading(heading);
+    }
+  }
+
+  function startCompassTracking() {
+    if (isDemoMode) {
+      state.heading = 0;
+      applyUserHeadingTransform();
+      return;
+    }
+    if (state.compassListening) return;
+    state.compassListening = true;
+    window.addEventListener("deviceorientationabsolute", handleDeviceOrientation, true);
+    window.addEventListener("deviceorientation", handleDeviceOrientation, true);
+  }
+
+  function stopCompassTracking() {
+    if (!state.compassListening) return;
+    state.compassListening = false;
+    window.removeEventListener("deviceorientationabsolute", handleDeviceOrientation, true);
+    window.removeEventListener("deviceorientation", handleDeviceOrientation, true);
+  }
+
+  function requestCompassPermissionIfNeeded() {
+    if (isDemoMode) {
+      state.heading = 0;
+      return;
+    }
+    if (state.compassPermissionRequested) return;
+    if (
+      typeof window.DeviceOrientationEvent !== "undefined" &&
+      typeof window.DeviceOrientationEvent.requestPermission === "function"
+    ) {
+      state.compassPermissionRequested = true;
+      try {
+        window.DeviceOrientationEvent.requestPermission()
+          .then((result) => {
+            if (result === "granted") {
+              startCompassTracking();
+            }
+          })
+          .catch(() => {
+            // Permission denied or unavailable; GPS heading fallback still works
+          });
+      } catch {
+        // Ignore
+      }
+    } else {
+      startCompassTracking();
+    }
+  }
+
   function renderUserOnMap() {
     if (!map || !state.userPos) return;
     const { lat, lng, accuracy } = state.userPos;
 
     if (!userMarker) {
+      const coneHiddenClass = state.heading === null ? "hidden" : "";
+      const coneHeadingStyle =
+        state.heading !== null ? `style="--heading:${state.heading.toFixed(1)}deg"` : "";
       const userIcon = L.divIcon({
         className: "",
-        html: `<div class="user-dot-wrap"><div class="user-dot-pulse"></div><div class="user-dot-core"></div></div>`,
+        html: `<div class="user-dot-wrap">
+          <div class="user-heading-cone ${coneHiddenClass}" ${coneHeadingStyle}>
+            <svg viewBox="0 0 96 96" width="96" height="96" aria-hidden="true">
+              <defs>
+                <radialGradient id="headingConeGrad" cx="50%" cy="50%" r="50%">
+                  <stop offset="12%" stop-color="#2563eb" stop-opacity="0.44" />
+                  <stop offset="65%" stop-color="#3b82f6" stop-opacity="0.18" />
+                  <stop offset="100%" stop-color="#3b82f6" stop-opacity="0" />
+                </radialGradient>
+              </defs>
+              <path d="M48,48 L22.6,7.3 A48,48 0 0,1 73.4,7.3 Z" fill="url(#headingConeGrad)" />
+            </svg>
+          </div>
+          <div class="user-dot-pulse"></div>
+          <div class="user-dot-core"></div>
+        </div>`,
         iconSize: [22, 22],
         iconAnchor: [11, 11],
       });
       userMarker = L.marker([lat, lng], { icon: userIcon, zIndexOffset: 1000 }).addTo(map);
+      applyUserHeadingTransform();
     } else {
       userMarker.setLatLng([lat, lng]);
+      applyUserHeadingTransform();
     }
 
     const clampedAccuracy = Math.min(Math.max(accuracy || 15, 5), 120);
@@ -472,6 +636,15 @@
         hideGpsError();
         els.hudGpsStatus.textContent = "GPS actief";
         els.hudGpsStatus.className = "gps-badge live";
+        // Fallback to GPS movement course when compass sensor is unavailable
+        if (
+          !state.hasCompassReading &&
+          typeof position.coords.heading === "number" &&
+          !Number.isNaN(position.coords.heading) &&
+          (position.coords.speed || 0) > 0.5
+        ) {
+          updateHeading(position.coords.heading);
+        }
         updateUserPosition(
           position.coords.latitude,
           position.coords.longitude,
@@ -542,17 +715,41 @@
     );
     const insideZone = distance <= triggerRadius;
 
+    const hasStartedExercise = state.exerciseStartedForIndex === state.currentIndex;
+    const isTimed = Boolean(target.timed) && (target.exerciseType || "text") !== "text";
+
     if (insideZone) {
       const newlyArrived = state.arrivedForIndex !== state.currentIndex;
       state.arrivedForIndex = state.currentIndex;
 
       els.distancePill.textContent = "Aangekomen!";
       els.targetCard.classList.add("arrived");
-      const hasStartedExercise = state.exerciseStartedForIndex === state.currentIndex;
-      els.targetHint.textContent = hasStartedExercise
-        ? "Je bent in de zone! Voltooi de opdracht om het volgende punt te ontgrendelen."
-        : "Je bent in de zone! Wacht tot de groep compleet is en start de opdracht.";
-      els.btnOpenExercise.textContent = hasStartedExercise ? "Opdracht openen" : "Start opdracht";
+
+      if (hasStartedExercise) {
+        els.targetTimerNotice.classList.add("hidden");
+        if (target.exerciseType === "location" && !state.exercise.locationFound) {
+          const spotDist = getDistanceToPhotoSpot(target);
+          const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
+          els.targetHint.textContent = temp
+            ? `${temp.badge} — ${temp.hint}`
+            : "Zoek de juiste plek in de buurt.";
+        } else {
+          els.targetHint.textContent = "Je opdracht staat open.";
+        }
+        els.btnOpenExercise.textContent = "Opdracht openen";
+      } else {
+        els.targetHint.textContent = "Is jullie groepje compleet?";
+        if (isTimed) {
+          els.targetTimerNotice.textContent = `⏱️ Getimede opdracht · ${formatTimeLimitLabel(
+            target.timeLimitSeconds || 60
+          )}`;
+          els.targetTimerNotice.classList.remove("hidden");
+        } else {
+          els.targetTimerNotice.classList.add("hidden");
+        }
+        els.btnOpenExercise.textContent = "Ja, toon opdracht";
+      }
+
       els.btnOpenExercise.classList.remove("hidden");
 
       if (newlyArrived) {
@@ -565,32 +762,282 @@
           }
         }
       }
-
-      if (state.autoOpenedForIndex !== state.currentIndex) {
-        state.autoOpenedForIndex = state.currentIndex;
-        openArrivalModal();
-      }
     } else {
       els.distancePill.textContent = formatDistance(distance);
       if (state.arrivedForIndex === state.currentIndex) {
-        if (target.exerciseType === "location" && !state.exercise.locationFound) {
-          const spotDist = getDistanceToPhotoSpot(target);
-          const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
-          els.targetHint.textContent = temp
-            ? `${temp.badge} — ${temp.hint}`
-            : "Zoek de juiste plek in de buurt.";
+        if (hasStartedExercise) {
+          els.targetTimerNotice.classList.add("hidden");
+          if (target.exerciseType === "location" && !state.exercise.locationFound) {
+            const spotDist = getDistanceToPhotoSpot(target);
+            const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
+            els.targetHint.textContent = temp
+              ? `${temp.badge} — ${temp.hint}`
+              : "Zoek de juiste plek in de buurt.";
+          } else {
+            els.targetHint.textContent = "Je opdracht staat open.";
+          }
+          els.btnOpenExercise.textContent = "Opdracht openen";
         } else {
-          els.targetHint.textContent =
-            "Je opdracht is ontgrendeld. Tik hieronder zodra je klaar bent.";
+          els.targetHint.textContent = "Is jullie groepje compleet?";
+          if (isTimed) {
+            els.targetTimerNotice.textContent = `⏱️ Getimede opdracht · ${formatTimeLimitLabel(
+              target.timeLimitSeconds || 60
+            )}`;
+            els.targetTimerNotice.classList.remove("hidden");
+          } else {
+            els.targetTimerNotice.classList.add("hidden");
+          }
+          els.btnOpenExercise.textContent = "Ja, toon opdracht";
         }
+        els.btnOpenExercise.classList.remove("hidden");
       } else {
         els.targetCard.classList.remove("arrived");
+        els.targetTimerNotice.classList.add("hidden");
         els.targetHint.textContent = `Loop binnen ${triggerRadius} m van de gemarkeerde zone om de opdracht te openen.`;
         els.btnOpenExercise.classList.add("hidden");
       }
     }
 
     syncDemoButtons();
+    evaluateDriftFailsafes();
+  }
+
+  // --- 90-Second GPS-Drift Failsafe (Normal Checkpoints & Location Challenges) ---
+
+  function resetDriftTimers() {
+    state.checkpointDriftStartMs = null;
+    state.checkpointDriftUnlocked = false;
+    state.locationDriftStartMs = null;
+    state.locationDriftUnlocked = false;
+    if (els.btnGpsDriftArrive) els.btnGpsDriftArrive.classList.add("hidden");
+    if (els.btnLocationDriftFound) els.btnLocationDriftFound.classList.add("hidden");
+  }
+
+  function startDriftMonitor() {
+    stopDriftMonitor();
+    state.driftInterval = setInterval(() => {
+      evaluateDriftFailsafes();
+    }, 1000);
+  }
+
+  function stopDriftMonitor() {
+    if (state.driftInterval) {
+      clearInterval(state.driftInterval);
+      state.driftInterval = null;
+    }
+  }
+
+  function evaluateDriftFailsafes() {
+    const target = currentCheckpoint();
+    if (!target || !state.started || state.completed || !state.userPos) {
+      resetDriftTimers();
+      return;
+    }
+
+    const now = Date.now();
+    const triggerRadius = target.radius || 25;
+    const distToCheckpoint = haversineMeters(
+      state.userPos.lat,
+      state.userPos.lng,
+      target.lat,
+      target.lng
+    );
+
+    // 1. Normal checkpoint GPS-drift failsafe (within 60m outside trigger zone for 90s)
+    const checkpointDriftCap = Math.max(GPS_DRIFT_CHECKPOINT_MAX_METERS, triggerRadius + 35);
+    const inCheckpointDriftZone =
+      state.arrivedForIndex !== state.currentIndex &&
+      distToCheckpoint > triggerRadius &&
+      distToCheckpoint <= checkpointDriftCap;
+
+    if (inCheckpointDriftZone) {
+      if (!state.checkpointDriftStartMs) {
+        state.checkpointDriftStartMs = now;
+      }
+      if (now - state.checkpointDriftStartMs >= GPS_DRIFT_FAILSAFE_MS) {
+        state.checkpointDriftUnlocked = true;
+      }
+    } else {
+      state.checkpointDriftStartMs = null;
+      state.checkpointDriftUnlocked = false;
+    }
+
+    if (els.btnGpsDriftArrive) {
+      els.btnGpsDriftArrive.classList.toggle(
+        "hidden",
+        !(state.checkpointDriftUnlocked && state.arrivedForIndex !== state.currentIndex)
+      );
+    }
+
+    // 2. Location Challenge (10m hidden target) GPS-drift failsafe (within 35m for 90s)
+    const isActiveLocationChallenge =
+      target.exerciseType === "location" &&
+      state.arrivedForIndex === state.currentIndex &&
+      state.exerciseStartedForIndex === state.currentIndex &&
+      !state.exercise.locationFound &&
+      !state.exercise.timedOut;
+
+    if (isActiveLocationChallenge) {
+      const targetRadius = target.targetLocationRadius || 10;
+      const spotDist = getDistanceToPhotoSpot(target);
+      const locationDriftCap = Math.max(GPS_DRIFT_LOCATION_MAX_METERS, targetRadius + 25);
+      const inLocationDriftZone =
+        spotDist != null && spotDist > targetRadius && spotDist <= locationDriftCap;
+
+      if (inLocationDriftZone) {
+        if (!state.locationDriftStartMs) {
+          state.locationDriftStartMs = now;
+        }
+        if (now - state.locationDriftStartMs >= GPS_DRIFT_FAILSAFE_MS) {
+          state.locationDriftUnlocked = true;
+        }
+      } else {
+        state.locationDriftStartMs = null;
+        state.locationDriftUnlocked = false;
+      }
+    } else {
+      state.locationDriftStartMs = null;
+      state.locationDriftUnlocked = false;
+    }
+
+    const showLocationDrift = Boolean(state.locationDriftUnlocked && isActiveLocationChallenge);
+    if (els.btnLocationDriftFound) {
+      els.btnLocationDriftFound.classList.toggle("hidden", !showLocationDrift);
+    }
+    const radarDriftBtn = els.exerciseInteractive.querySelector(".radar-drift-btn");
+    if (radarDriftBtn) {
+      radarDriftBtn.classList.toggle("hidden", !showLocationDrift);
+    }
+  }
+
+  function triggerManualCheckpointArrival() {
+    const target = currentCheckpoint();
+    if (!target || state.arrivedForIndex === state.currentIndex) return;
+    state.arrivedForIndex = state.currentIndex;
+    state.checkpointDriftStartMs = null;
+    state.checkpointDriftUnlocked = false;
+    if (els.btnGpsDriftArrive) els.btnGpsDriftArrive.classList.add("hidden");
+    renderCheckpointsOnMap();
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate([120, 60, 120]);
+      } catch {
+        // Ignore
+      }
+    }
+    evaluateArrival();
+  }
+
+  function markLocationChallengeFound(cp) {
+    if (!cp || state.exercise.locationFound || state.exercise.timedOut) return false;
+    state.exercise.locationFound = true;
+    state.exercise.solved = true;
+    state.locationDriftStartMs = null;
+    state.locationDriftUnlocked = false;
+    if (els.btnLocationDriftFound) els.btnLocationDriftFound.classList.add("hidden");
+    stopExerciseTimer();
+    lockPendingExercisePoints(cp);
+    setExerciseFeedback("", "");
+    if (navigator.vibrate) {
+      try {
+        navigator.vibrate([100, 50, 150]);
+      } catch {
+        // Ignore
+      }
+    }
+    syncDemoButtons();
+    return true;
+  }
+
+  // --- Offline / 4G Progress Buffer ---
+
+  function readSyncQueue() {
+    try {
+      const raw = localStorage.getItem(SYNC_QUEUE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeSyncQueue(items) {
+    try {
+      if (!items.length) {
+        localStorage.removeItem(SYNC_QUEUE_KEY);
+      } else {
+        localStorage.setItem(SYNC_QUEUE_KEY, JSON.stringify(items.slice(-25)));
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function enqueueProgressSync(payload) {
+    if (!sessionToken) return;
+    const queue = readSyncQueue();
+    queue.push({
+      sessionToken,
+      routeId: state.route ? state.route.id || state.routeId : state.routeId,
+      currentIndex: payload.currentIndex,
+      completed: Boolean(payload.completed),
+      score: payload.score,
+      teamName: state.teamName,
+      timestamp: Date.now(),
+    });
+    writeSyncQueue(queue);
+    flushPendingSync();
+  }
+
+  async function flushPendingSync() {
+    if (!sessionToken || !navigator.onLine) return;
+    const queue = readSyncQueue();
+    if (!queue.length) return;
+
+    // Server session sync endpoint activates in Step 2.2; retain only on network failure
+    const remaining = [];
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      try {
+        const res = await fetch("/api/session/progress", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+        if (res.status === 404 || res.status === 405) {
+          // Endpoint not enabled yet in Phase 1; drop cleanly without console loops
+          return;
+        }
+        if (!res.ok && res.status >= 500) {
+          remaining.push(item);
+        }
+      } catch {
+        remaining.push(...queue.slice(i));
+        break;
+      }
+    }
+    writeSyncQueue(remaining);
+  }
+
+  function updateOfflineBanner() {
+    const isOffline = navigator.onLine === false;
+    if (els.offlineBanner) {
+      els.offlineBanner.classList.toggle("hidden", !isOffline);
+    }
+    if (isOffline) {
+      state.wasOffline = true;
+    } else if (state.wasOffline) {
+      state.wasOffline = false;
+      showToast("Verbinding hersteld");
+      flushPendingSync();
+    }
+  }
+
+  function initOfflineBuffer() {
+    updateOfflineBanner();
+    window.addEventListener("online", updateOfflineBanner);
+    window.addEventListener("offline", updateOfflineBanner);
   }
 
   function syncDemoButtons() {
@@ -785,26 +1232,14 @@
 
     let justFound = false;
     if (dist != null && dist <= targetRadius && !state.exercise.locationFound) {
-      justFound = true;
-      state.exercise.locationFound = true;
-      state.exercise.solved = true;
-      stopExerciseTimer();
-      lockPendingExercisePoints(cp);
-      setExerciseFeedback("", "");
-      if (navigator.vibrate) {
-        try {
-          navigator.vibrate([100, 50, 150]);
-        } catch {
-          // Ignore
-        }
-      }
-      syncDemoButtons();
+      justFound = markLocationChallengeFound(cp);
     }
 
     const radarBox = els.exerciseInteractive.querySelector(".location-radar-box");
     const radarDistEl = els.exerciseInteractive.querySelector(".radar-distance");
     const radarLabelEl = els.exerciseInteractive.querySelector(".radar-label");
     const radarHintEl = els.exerciseInteractive.querySelector(".radar-hint");
+    const radarDriftBtn = els.exerciseInteractive.querySelector(".radar-drift-btn");
 
     if (radarBox && radarDistEl && radarLabelEl && radarHintEl) {
       radarBox.classList.remove("temp-cold", "temp-lukewarm", "temp-warm", "temp-hot", "found");
@@ -813,6 +1248,7 @@
         radarLabelEl.classList.add("hidden");
         radarDistEl.textContent = "Gevonden! 🎯";
         radarHintEl.classList.add("hidden");
+        if (radarDriftBtn) radarDriftBtn.classList.add("hidden");
       } else {
         const temp = getTemperatureScale(dist, targetRadius);
         radarLabelEl.classList.remove("hidden");
@@ -826,10 +1262,14 @@
           radarDistEl.textContent = "Zoeken…";
           radarHintEl.textContent = "Loop rond om de juiste plek te vinden.";
         }
+        if (radarDriftBtn) {
+          radarDriftBtn.classList.toggle("hidden", !state.locationDriftUnlocked);
+        }
       }
     }
 
     updateCompleteButtonState();
+    evaluateDriftFailsafes();
 
     // Auto-reopen the full popup if the user was viewing the map when they found the spot
     if (justFound && els.modalExercise.classList.contains("hidden")) {
@@ -846,6 +1286,7 @@
       els.btnCompleteExercise.classList.add("hidden");
       els.btnPeekMap.classList.add("hidden");
       els.btnSkipExercise.classList.add("hidden");
+      els.skipConfirmBox.classList.add("hidden");
       return;
     }
 
@@ -853,7 +1294,10 @@
     els.btnPeekMap.classList.toggle("hidden", type !== "location" || state.exercise.locationFound);
 
     const canSkip = type !== "text" && !state.exercise.solved;
-    els.btnSkipExercise.classList.toggle("hidden", !canSkip);
+    els.btnSkipExercise.classList.toggle("hidden", !canSkip || !els.skipConfirmBox.classList.contains("hidden"));
+    if (!canSkip) {
+      els.skipConfirmBox.classList.add("hidden");
+    }
 
     if (type === "text") {
       els.btnCompleteExercise.disabled = false;
@@ -1150,8 +1594,20 @@
           <span class="radar-distance">Zoeken…</span>
         </div>
         <p class="radar-hint">Loop rond om de juiste plek te vinden.</p>
+        <button type="button" class="radar-drift-btn ${
+          state.locationDriftUnlocked && !state.exercise.locationFound ? "" : "hidden"
+        }">GPS blijft hangen? Ik sta op de plek</button>
       </div>
     `;
+    const driftBtn = els.exerciseInteractive.querySelector(".radar-drift-btn");
+    if (driftBtn) {
+      driftBtn.addEventListener("click", () => {
+        const cp = currentCheckpoint();
+        if (markLocationChallengeFound(cp)) {
+          updateLocationChallengeDistance();
+        }
+      });
+    }
     els.exerciseInteractive.classList.remove("hidden");
     updateLocationChallengeDistance();
   }
@@ -1180,6 +1636,7 @@
     els.targetStepPill.textContent = `${state.currentIndex + 1}/${total}`;
     els.targetTitle.textContent = target.title;
     els.targetCard.classList.toggle("arrived", state.arrivedForIndex === state.currentIndex);
+    els.targetTimerNotice.classList.add("hidden");
     els.btnOpenExercise.classList.toggle("hidden", state.arrivedForIndex !== state.currentIndex);
 
     renderCheckpointsOnMap();
@@ -1196,8 +1653,11 @@
     els.mapControls.classList.remove("hidden");
 
     renderScoreHud(false);
+    resetDriftTimers();
     renderHud();
     startGpsTracking();
+    startCompassTracking();
+    startDriftMonitor();
 
     setTimeout(() => {
       if (map) {
@@ -1213,32 +1673,6 @@
     const mins = Math.floor(s / 60);
     const rem = s % 60;
     return rem === 0 ? `${mins} min` : `${mins} min ${rem} sec`;
-  }
-
-  function openArrivalModal() {
-    const target = currentCheckpoint();
-    if (!target) return;
-    if (state.exerciseStartedForIndex === state.currentIndex) {
-      openExerciseModal(false);
-      return;
-    }
-    els.arrivalTitle.textContent = target.title;
-
-    const isTimed = Boolean(target.timed) && (target.exerciseType || "text") !== "text";
-    if (isTimed) {
-      els.arrivalTimerNotice.textContent = `⏱️ Getimede opdracht · ${formatTimeLimitLabel(
-        target.timeLimitSeconds || 60
-      )}`;
-      els.arrivalTimerNotice.classList.remove("hidden");
-    } else {
-      els.arrivalTimerNotice.classList.add("hidden");
-    }
-
-    els.modalArrival.classList.remove("hidden");
-  }
-
-  function closeArrivalModal() {
-    els.modalArrival.classList.add("hidden");
   }
 
   function openExerciseModal(forceReset = false) {
@@ -1293,6 +1727,7 @@
 
     if (isFreshOpen) {
       setExerciseFeedback("", "");
+      els.skipConfirmBox.classList.add("hidden");
     }
 
     els.btnPeekMap.classList.toggle("hidden", type !== "location");
@@ -1364,7 +1799,13 @@
     if (state.currentIndex + 1 >= total) {
       state.currentIndex = total;
       state.completed = true;
+      resetDriftTimers();
       saveProgress();
+      enqueueProgressSync({
+        currentIndex: state.currentIndex,
+        completed: true,
+        score: state.score,
+      });
       showCompleteScreen();
       return;
     }
@@ -1373,7 +1814,13 @@
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
     state.exerciseStartedForIndex = null;
+    resetDriftTimers();
     saveProgress();
+    enqueueProgressSync({
+      currentIndex: state.currentIndex,
+      completed: false,
+      score: state.score,
+    });
     renderHud();
     fitTargetAndUser();
     showToast(`Volgend GPS-punt ontgrendeld! (${state.currentIndex + 1} van ${total})`);
@@ -1381,7 +1828,9 @@
 
   function showCompleteScreen() {
     stopGpsTracking();
-    closeArrivalModal();
+    stopCompassTracking();
+    stopDriftMonitor();
+    resetDriftTimers();
     resetExerciseState();
     els.hudTop.classList.add("hidden");
     els.hudBottom.classList.add("hidden");
@@ -1413,6 +1862,9 @@
 
   function returnToStartScreen() {
     stopGpsTracking();
+    stopCompassTracking();
+    stopDriftMonitor();
+    resetDriftTimers();
     resetExerciseState();
     state.started = false;
     state.completed = false;
@@ -1448,7 +1900,6 @@
     state.autoOpenedForIndex = null;
     state.exerciseStartedForIndex = null;
     state.hasAutoFittedInitial = false;
-    closeArrivalModal();
     closeExerciseModal();
     enterActiveNavigation();
     showToast("Route opnieuw gestart");
@@ -1646,8 +2097,9 @@
   function handleStartRouteClick(isResume = false) {
     if (!validateTeamName()) return;
 
-    // Automatically request fullscreen in the same user tap (Android Chrome / Desktop / iframe)
+    // Request fullscreen and iOS compass permission inside the direct user tap gesture
     enterFullscreenIfSupported();
+    requestCompassPermissionIfNeeded();
 
     els.startFarConfirm.classList.add("hidden");
 
@@ -1776,7 +2228,22 @@
     }
   }
 
+  async function fetchMapConfig() {
+    try {
+      const res = await fetch("/api/config", { cache: "no-store" });
+      if (!res.ok) return;
+      const cfg = await res.json();
+      if (cfg && cfg.tileUrl) {
+        state.mapConfig = cfg;
+      }
+    } catch {
+      // Keep OSM fallback
+    }
+  }
+
   async function bootstrap() {
+    await fetchMapConfig();
+
     if (isDemoMode && !pinnedRouteId) {
       try {
         const listRes = await fetch("/api/routes", { cache: "no-store" });
@@ -1825,6 +2292,7 @@
   els.btnStartFarConfirm.addEventListener("click", () => {
     els.startFarConfirm.classList.add("hidden");
     enterFullscreenIfSupported();
+    requestCompassPermissionIfNeeded();
     enterActiveNavigation();
   });
 
@@ -1866,23 +2334,30 @@
   });
 
   els.btnOpenExercise.addEventListener("click", () => {
-    if (state.exerciseStartedForIndex === state.currentIndex) {
-      openExerciseModal(false);
-    } else {
-      openArrivalModal();
-    }
-  });
-
-  els.btnCloseArrival.addEventListener("click", () => {
-    closeArrivalModal();
-  });
-
-  els.btnStartExercise.addEventListener("click", () => {
     state.exerciseStartedForIndex = state.currentIndex;
-    closeArrivalModal();
+    els.targetTimerNotice.classList.add("hidden");
     els.btnOpenExercise.textContent = "Opdracht openen";
     openExerciseModal(false);
+    evaluateDriftFailsafes();
   });
+
+  if (els.btnGpsDriftArrive) {
+    els.btnGpsDriftArrive.addEventListener("click", () => {
+      triggerManualCheckpointArrival();
+    });
+  }
+
+  if (els.btnLocationDriftFound) {
+    els.btnLocationDriftFound.addEventListener("click", () => {
+      const cp = currentCheckpoint();
+      if (markLocationChallengeFound(cp)) {
+        updateLocationChallengeDistance();
+        if (els.modalExercise.classList.contains("hidden")) {
+          openExerciseModal(false);
+        }
+      }
+    });
+  }
 
   els.btnCloseExercise.addEventListener("click", () => {
     closeExerciseModal();
@@ -1897,6 +2372,17 @@
   });
 
   els.btnSkipExercise.addEventListener("click", () => {
+    els.btnSkipExercise.classList.add("hidden");
+    els.skipConfirmBox.classList.remove("hidden");
+  });
+
+  els.btnSkipCancel.addEventListener("click", () => {
+    els.skipConfirmBox.classList.add("hidden");
+    updateCompleteButtonState();
+  });
+
+  els.btnSkipConfirm.addEventListener("click", () => {
+    els.skipConfirmBox.classList.add("hidden");
     completeCurrentCheckpoint(true);
   });
 
@@ -1943,5 +2429,6 @@
 
   detectInAppBrowser();
   initFullscreenControls();
+  initOfflineBuffer();
   bootstrap();
 })();

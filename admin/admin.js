@@ -43,6 +43,11 @@
   };
 
   let map = null;
+  let mapConfig = {
+    tileUrl: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    tileAttribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 19,
+  };
   let markersLayer = null;
   let routePolyline = null;
   let toastTimer = null;
@@ -219,11 +224,25 @@
     els.loginPassword.focus();
   }
 
+  async function fetchMapConfig() {
+    try {
+      const res = await fetch("/api/config", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && data.tileUrl) {
+        mapConfig = data;
+      }
+    } catch {
+      // Fall back to default OSM tiles
+    }
+  }
+
   async function showDashboard() {
     els.loginScreen.classList.add("hidden");
     els.adminApp.classList.remove("hidden");
 
     if (!map) {
+      await fetchMapConfig();
       initMap();
     }
     await fetchRoutesList();
@@ -458,9 +477,9 @@
 
   function initMap() {
     map = L.map("admin-map").setView([52.3728, 4.8936], 14);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap contributors",
+    L.tileLayer(mapConfig.tileUrl, {
+      maxZoom: mapConfig.maxZoom || 19,
+      attribution: mapConfig.tileAttribution || "&copy; OpenStreetMap contributors",
     }).addTo(map);
 
     markersLayer = L.layerGroup().addTo(map);
@@ -1230,7 +1249,7 @@
     if (embedMode === "simple") {
       els.embedSnippet.textContent = `<iframe
   src="${url}"
-  allow="geolocation; fullscreen; camera; microphone"
+  allow="geolocation; fullscreen; camera; microphone; accelerometer; gyroscope; magnetometer"
   allowfullscreen
   style="width:100%;height:78vh;min-height:540px;border:0;border-radius:14px;overflow:hidden;display:block;"
   loading="lazy"
@@ -1243,7 +1262,7 @@
   <iframe
     id="explore-game-frame"
     src="${url}"
-    allow="geolocation; fullscreen; camera; microphone"
+    allow="geolocation; fullscreen; camera; microphone; accelerometer; gyroscope; magnetometer"
     allowfullscreen
     style="width:100%;height:78vh;min-height:540px;border:0;border-radius:14px;overflow:hidden;display:block;"
     loading="lazy"
