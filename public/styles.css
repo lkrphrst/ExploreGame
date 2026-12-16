@@ -1789,3 +1789,184 @@ body {
   color: #0f172a;
   border-color: rgba(15, 23, 42, 0.25);
 }
+
+/* Live Camera Viewfinder (Step 1.4) */
+.camera-viewport {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 290px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.camera-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.camera-video.mirrored {
+  transform: scaleX(-1);
+}
+
+.camera-switch-btn {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(15, 23, 42, 0.65);
+  color: #ffffff;
+  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.camera-switch-btn:hover {
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.camera-actions-row {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+}
+
+.camera-permission-box {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: center;
+}
+
+.camera-permission-box p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.camera-permission-hint {
+  font-size: 0.74rem !important;
+  opacity: 0.85;
+}
+
+/* Audio Mode A: Live Sound & Active Duration Meter */
+.audio-meter-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.audio-meter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.audio-level-track,
+.audio-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.audio-level-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: #fde68a;
+  transition: width 0.06s linear, background-color 0.12s ease;
+}
+
+.audio-level-fill.active {
+  background: #4ade80;
+}
+
+.audio-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: width 0.1s linear, background-color 0.2s ease;
+}
+
+.audio-progress-fill.ready {
+  background: #4ade80;
+}
+
+.audio-meter-status {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  opacity: 0.92;
+}
+
+/* Audio Mode B: Speech Recognition + Typing Fallback */
+.speech-heard-box {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.speech-typing-row {
+  width: 100%;
+  display: flex;
+  gap: 8px;
+}
+
+.speech-typing-input {
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: #0f172a;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.speech-typing-input:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35);
+}
+
+.speech-toggle-link {
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.9);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.speech-toggle-link:hover {
+  color: #ffffff;
+}

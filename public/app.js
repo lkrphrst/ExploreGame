@@ -3,6 +3,12 @@
 
   const STORAGE_PREFIX = "explore_game_progress_v1:";
   const SYNC_QUEUE_KEY = "explore_game_sync_queue_v1";
+  const MEDIA_DB_NAME = "explore_game_media_v1";
+  const MEDIA_DB_STORE = "photos";
+  const PHOTO_MAX_DIMENSION = 1200;
+  const PHOTO_JPEG_QUALITY = 0.82;
+  const AUDIO_RMS_THRESHOLD = 0.022;
+  const AUDIO_SAMPLE_INTERVAL_MS = 50;
   const POINTS_TEXT_COMPLETE = 25;
   const POINTS_CHALLENGE_BASE = 100;
   const POINTS_SPEED_BONUS_MAX = 50;
@@ -68,16 +74,33 @@
       mcSelected: -1,
       wrongAttempts: 0,
       photoObjectUrl: null,
+      cameraStream: null,
+      cameraFacingMode: "user", // Default: selfie camera
+      cameraStatus: "idle", // idle | starting | live | denied | unsupported | error
       audioObjectUrl: null,
       locationFound: false,
       timerInterval: null,
       secondsRemaining: 0,
       timedOut: false,
+      audioRecording: false,
+      audioError: null, // null | denied | unsupported | error
       mediaRecorder: null,
       recordingStream: null,
       recordingChunks: [],
       recordingSeconds: 0,
       recordingTimer: null,
+      audioContext: null,
+      audioAnalyser: null,
+      audioSampleInterval: null,
+      activeSoundSeconds: 0,
+      currentVolumeLevel: 0,
+      speechRecognition: null,
+      speechListening: false,
+      speechAttempts: 0,
+      speechLastHeard: "",
+      speechTypingOpen: false,
+      speechTypedValue: "",
+      speechUnsupported: false,
     },
   };
 
@@ -297,6 +320,11 @@
     const type = (cp && cp.exerciseType) || "text";
     if (type === "text") {
       return POINTS_TEXT_COMPLETE;
+    }
+
+    // Audio Speech Recognition is strict pass/fail (no speed bonus, no partial deductions)
+    if (type === "audio" && (cp && cp.audioValidationMode) === "speech") {
+      return POINTS_CHALLENGE_BASE;
     }
 
     let bonus = 0;
@@ -1051,6 +1079,119 @@
     els.btnDemoPhotoSpot.classList.toggle("hidden", !showPhotoBtn);
   }
 
+  // --- Local IndexedDB Photo Storage (survives refreshes, ready for Step 1.5 collage) ---
+
+  function openMediaDb() {
+    if (typeof window.indexedDB === "undefined") {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      try {
+        const req = window.indexedDB.open(MEDIA_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(MEDIA_DB_STORE)) {
+            const store = db.createObjectStore(MEDIA_DB_STORE, { keyPath: "key" });
+            store.createIndex("routeId", "routeId", { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  function photoDbKey(routeId, checkpointId) {
+    return `${routeId || "default"}::${checkpointId || "cp"}`;
+  }
+
+  async function savePhotoToDb(routeId, cp, index, blob) {
+    const db = await openMediaDb();
+    if (!db || !cp || !blob) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(MEDIA_DB_STORE, "readwrite");
+        tx.objectStore(MEDIA_DB_STORE).put({
+          key: photoDbKey(routeId, cp.id),
+          routeId: routeId || "default",
+          checkpointId: cp.id,
+          checkpointTitle: cp.title || "",
+          index,
+          blob,
+          mimeType: blob.type || "image/jpeg",
+          timestamp: Date.now(),
+        });
+        tx.oncomplete = () => {
+          db.close();
+          resolve(true);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve(false);
+        };
+      } catch {
+        db.close();
+        resolve(false);
+      }
+    });
+  }
+
+  async function loadPhotoFromDb(routeId, checkpointId) {
+    const db = await openMediaDb();
+    if (!db || !checkpointId) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(MEDIA_DB_STORE, "readonly");
+        const req = tx.objectStore(MEDIA_DB_STORE).get(photoDbKey(routeId, checkpointId));
+        req.onsuccess = () => {
+          db.close();
+          resolve(req.result || null);
+        };
+        req.onerror = () => {
+          db.close();
+          resolve(null);
+        };
+      } catch {
+        db.close();
+        resolve(null);
+      }
+    });
+  }
+
+  async function clearRoutePhotosFromDb(routeId) {
+    const db = await openMediaDb();
+    if (!db) return;
+    const rid = routeId || "default";
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(MEDIA_DB_STORE, "readwrite");
+        const store = tx.objectStore(MEDIA_DB_STORE);
+        const index = store.index("routeId");
+        const req = index.openCursor(IDBKeyRange.only(rid));
+        req.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor) {
+            cursor.delete();
+            cursor.continue();
+          }
+        };
+        tx.oncomplete = () => {
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve();
+        };
+      } catch {
+        db.close();
+        resolve();
+      }
+    });
+  }
+
   // --- Exercise State, Timer & Challenge Renderers ---
 
   function stopExerciseTimer() {
@@ -1060,19 +1201,65 @@
     }
   }
 
-  function stopAudioRecording() {
+  function stopCameraStream() {
+    if (state.exercise.cameraStream) {
+      state.exercise.cameraStream.getTracks().forEach((t) => t.stop());
+      state.exercise.cameraStream = null;
+    }
+    if (state.exercise.cameraStatus === "live" || state.exercise.cameraStatus === "starting") {
+      state.exercise.cameraStatus = "idle";
+    }
+  }
+
+  function stopSpeechRecognition() {
+    if (state.exercise.speechRecognition) {
+      try {
+        state.exercise.speechRecognition.onresult = null;
+        state.exercise.speechRecognition.onerror = null;
+        state.exercise.speechRecognition.onend = null;
+        state.exercise.speechRecognition.abort();
+      } catch {
+        // Ignore
+      }
+      state.exercise.speechRecognition = null;
+    }
+    state.exercise.speechListening = false;
+  }
+
+  function stopAudioAnalysis() {
+    if (state.exercise.audioSampleInterval) {
+      clearInterval(state.exercise.audioSampleInterval);
+      state.exercise.audioSampleInterval = null;
+    }
+    if (state.exercise.audioContext) {
+      try {
+        state.exercise.audioContext.close();
+      } catch {
+        // Ignore
+      }
+      state.exercise.audioContext = null;
+    }
+    state.exercise.audioAnalyser = null;
+    state.exercise.currentVolumeLevel = 0;
+  }
+
+  function stopAudioRecording(discard = false) {
     if (state.exercise.recordingTimer) {
       clearInterval(state.exercise.recordingTimer);
       state.exercise.recordingTimer = null;
     }
-    if (
-      state.exercise.mediaRecorder &&
-      state.exercise.mediaRecorder.state !== "inactive"
-    ) {
-      try {
-        state.exercise.mediaRecorder.stop();
-      } catch {
-        // Ignore
+    stopAudioAnalysis();
+    const activeRecorder = state.exercise.mediaRecorder;
+    if (activeRecorder) {
+      if (discard) {
+        activeRecorder.onstop = null;
+      }
+      if (activeRecorder.state !== "inactive") {
+        try {
+          activeRecorder.stop();
+        } catch {
+          // Ignore
+        }
       }
     }
     if (state.exercise.recordingStream) {
@@ -1080,11 +1267,14 @@
       state.exercise.recordingStream = null;
     }
     state.exercise.mediaRecorder = null;
+    state.exercise.audioRecording = false;
   }
 
   function resetExerciseState() {
     stopExerciseTimer();
-    stopAudioRecording();
+    stopCameraStream();
+    stopSpeechRecognition();
+    stopAudioRecording(true);
     if (state.exercise.photoObjectUrl) {
       URL.revokeObjectURL(state.exercise.photoObjectUrl);
       state.exercise.photoObjectUrl = null;
@@ -1098,11 +1288,23 @@
     state.exercise.pointsAwarded = null;
     state.exercise.mcSelected = -1;
     state.exercise.wrongAttempts = 0;
+    state.exercise.cameraFacingMode = "user";
+    state.exercise.cameraStatus = "idle";
     state.exercise.locationFound = false;
     state.exercise.secondsRemaining = 0;
     state.exercise.timedOut = false;
+    state.exercise.audioRecording = false;
+    state.exercise.audioError = null;
     state.exercise.recordingChunks = [];
     state.exercise.recordingSeconds = 0;
+    state.exercise.activeSoundSeconds = 0;
+    state.exercise.currentVolumeLevel = 0;
+    state.exercise.speechListening = false;
+    state.exercise.speechAttempts = 0;
+    state.exercise.speechLastHeard = "";
+    state.exercise.speechTypingOpen = false;
+    state.exercise.speechTypedValue = "";
+    state.exercise.speechUnsupported = false;
   }
 
   function setExerciseFeedback(text, kind) {
@@ -1133,7 +1335,9 @@
       renderTimerPill();
       if (state.exercise.secondsRemaining <= 0) {
         stopExerciseTimer();
-        stopAudioRecording();
+        stopCameraStream();
+        stopSpeechRecognition();
+        stopAudioRecording(true);
         state.exercise.timedOut = true;
         state.exercise.pointsAwarded = 0;
         els.exerciseTimeoutBox.classList.remove("hidden");
@@ -1322,9 +1526,12 @@
     }
 
     if (type === "audio") {
+      const mode = cp.audioValidationMode === "speech" ? "speech" : "sound";
       els.btnCompleteExercise.disabled = !state.exercise.solved;
       els.btnCompleteExercise.textContent = state.exercise.solved
         ? "Voltooien"
+        : mode === "speech"
+        ? "Geef eerst het juiste antwoord"
         : "Neem eerst audio op";
       return;
     }
@@ -1403,11 +1610,325 @@
     els.exerciseInteractive.classList.remove("hidden");
   }
 
+  // --- Picture Challenge: Live Selfie-First Camera + 1200px Downscale + Anti-Black-Frame + IndexedDB ---
+
+  function isFrameTooDarkOrBlank(canvas) {
+    try {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return false;
+      const sampleW = Math.min(160, canvas.width);
+      const sampleH = Math.min(120, canvas.height);
+      const probe = document.createElement("canvas");
+      probe.width = sampleW;
+      probe.height = sampleH;
+      const pctx = probe.getContext("2d", { willReadFrequently: true });
+      pctx.drawImage(canvas, 0, 0, sampleW, sampleH);
+      const data = pctx.getImageData(0, 0, sampleW, sampleH).data;
+
+      let count = 0;
+      let sum = 0;
+      let sumSq = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        sum += luma;
+        sumSq += luma * luma;
+        count += 1;
+      }
+      if (!count) return false;
+      const mean = sum / count;
+      const variance = Math.max(0, sumSq / count - mean * mean);
+      const stdDev = Math.sqrt(variance);
+      // Reject covered lens / black pocket frame (very dark AND almost zero contrast)
+      return mean < 14 && stdDev < 9;
+    } catch {
+      return false;
+    }
+  }
+
+  function downscaleImageSourceToJpegBlob(source, srcWidth, srcHeight, mirrorHorizontal = false) {
+    return new Promise((resolve, reject) => {
+      if (!srcWidth || !srcHeight) {
+        reject(new Error("Ongeldig beeldformaat."));
+        return;
+      }
+      const scale = Math.min(1, PHOTO_MAX_DIMENSION / Math.max(srcWidth, srcHeight));
+      const targetW = Math.max(1, Math.round(srcWidth * scale));
+      const targetH = Math.max(1, Math.round(srcHeight * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+      if (mirrorHorizontal) {
+        ctx.translate(targetW, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(source, 0, 0, targetW, targetH);
+
+      if (isFrameTooDarkOrBlank(canvas)) {
+        reject(new Error("DARK_FRAME"));
+        return;
+      }
+
+      if (canvas.toBlob) {
+        canvas.toBlob(
+          (blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error("Foto kon niet worden opgeslagen."));
+          },
+          "image/jpeg",
+          PHOTO_JPEG_QUALITY
+        );
+      } else {
+        try {
+          const dataUrl = canvas.toDataURL("image/jpeg", PHOTO_JPEG_QUALITY);
+          const byteString = atob(dataUrl.split(",")[1]);
+          const ab = new ArrayBuffer(byteString.length);
+          const ia = new Uint8Array(ab);
+          for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
+          resolve(new Blob([ab], { type: "image/jpeg" }));
+        } catch (err) {
+          reject(err);
+        }
+      }
+    });
+  }
+
+  async function acceptCapturedPhotoBlob(blob) {
+    const cp = currentCheckpoint();
+    if (!cp || !blob) return;
+
+    stopCameraStream();
+    if (state.exercise.photoObjectUrl) {
+      URL.revokeObjectURL(state.exercise.photoObjectUrl);
+    }
+    state.exercise.photoObjectUrl = URL.createObjectURL(blob);
+    state.exercise.solved = true;
+    state.exercise.cameraStatus = "idle";
+    stopExerciseTimer();
+    lockPendingExercisePoints(cp);
+    setExerciseFeedback("Foto vastgelegd!", "success");
+
+    const routeId = (state.route && state.route.id) || state.routeId || "default";
+    await savePhotoToDb(routeId, cp, state.currentIndex, blob);
+
+    renderPictureChallengeUI();
+    updateCompleteButtonState();
+  }
+
+  async function processFallbackPhotoFile(file) {
+    setExerciseFeedback("", "");
+    const tempUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Foto kon niet worden gelezen."));
+        el.src = tempUrl;
+      });
+      const blob = await downscaleImageSourceToJpegBlob(
+        img,
+        img.naturalWidth || img.width,
+        img.naturalHeight || img.height,
+        false
+      );
+      await acceptCapturedPhotoBlob(blob);
+    } catch (err) {
+      if (err && err.message === "DARK_FRAME") {
+        setExerciseFeedback(
+          "De foto is helemaal donker of afgedekt. Haal je vinger van de lens en maak een nieuwe foto.",
+          "error"
+        );
+      } else {
+        setExerciseFeedback("Foto verwerken mislukt. Probeer het opnieuw.", "error");
+      }
+    } finally {
+      URL.revokeObjectURL(tempUrl);
+    }
+  }
+
+  async function startLiveCamera() {
+    setExerciseFeedback("", "");
+    stopCameraStream();
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      state.exercise.cameraStatus = "unsupported";
+      renderPictureChallengeUI();
+      return;
+    }
+
+    state.exercise.cameraStatus = "starting";
+    renderPictureChallengeUI();
+
+    const preferredFacing = state.exercise.cameraFacingMode || "user";
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: preferredFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
+        audio: false,
+      });
+    } catch (err) {
+      const name = err && err.name ? err.name : "";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        state.exercise.cameraStatus = "denied";
+        renderPictureChallengeUI();
+        return;
+      }
+      // Retry with minimal constraint on single-camera / older devices
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      } catch (err2) {
+        const name2 = err2 && err2.name ? err2.name : "";
+        if (name2 === "NotAllowedError" || name2 === "PermissionDeniedError") {
+          state.exercise.cameraStatus = "denied";
+        } else {
+          state.exercise.cameraStatus = "unsupported";
+        }
+        renderPictureChallengeUI();
+        return;
+      }
+    }
+
+    // If modal was closed or timed out while waiting for permission, clean up immediately
+    if (els.modalExercise.classList.contains("hidden") || state.exercise.timedOut) {
+      stream.getTracks().forEach((t) => t.stop());
+      state.exercise.cameraStatus = "idle";
+      return;
+    }
+
+    state.exercise.cameraStream = stream;
+    state.exercise.cameraStatus = "live";
+    renderPictureChallengeUI();
+  }
+
+  async function captureLiveCameraFrame() {
+    const video = els.exerciseInteractive.querySelector(".camera-video");
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setExerciseFeedback("Camera is nog aan het opstarten. Probeer over een seconde opnieuw.", "error");
+      return;
+    }
+    setExerciseFeedback("", "");
+    try {
+      const isFront = (state.exercise.cameraFacingMode || "user") === "user";
+      const blob = await downscaleImageSourceToJpegBlob(
+        video,
+        video.videoWidth,
+        video.videoHeight,
+        isFront
+      );
+      await acceptCapturedPhotoBlob(blob);
+    } catch (err) {
+      if (err && err.message === "DARK_FRAME") {
+        setExerciseFeedback(
+          "Het beeld lijkt helemaal donker of afgedekt. Haal je vinger van de lens en maak de foto opnieuw.",
+          "error"
+        );
+      } else {
+        setExerciseFeedback("Foto maken mislukt. Probeer het nog eens.", "error");
+      }
+    }
+  }
+
   function renderPictureChallengeUI() {
     els.exerciseInteractive.innerHTML = "";
     const box = document.createElement("div");
     box.className = "capture-box";
 
+    const status = state.exercise.cameraStatus;
+
+    // 1. Live camera viewfinder active
+    if (status === "live" && state.exercise.cameraStream) {
+      const viewport = document.createElement("div");
+      viewport.className = "camera-viewport";
+
+      const video = document.createElement("video");
+      video.className =
+        (state.exercise.cameraFacingMode || "user") === "user"
+          ? "camera-video mirrored"
+          : "camera-video";
+      video.setAttribute("playsinline", "");
+      video.setAttribute("autoplay", "");
+      video.muted = true;
+      video.srcObject = state.exercise.cameraStream;
+      video.play().catch(() => {});
+      viewport.appendChild(video);
+
+      const switchBtn = document.createElement("button");
+      switchBtn.type = "button";
+      switchBtn.className = "camera-switch-btn";
+      switchBtn.title = "Wissel tussen voor- en achtercamera";
+      switchBtn.setAttribute("aria-label", "Wissel camera");
+      switchBtn.textContent = "🔄";
+      switchBtn.addEventListener("click", () => {
+        state.exercise.cameraFacingMode =
+          state.exercise.cameraFacingMode === "user" ? "environment" : "user";
+        startLiveCamera();
+      });
+      viewport.appendChild(switchBtn);
+      box.appendChild(viewport);
+
+      const shutterBtn = document.createElement("button");
+      shutterBtn.type = "button";
+      shutterBtn.className = "btn btn-primary btn-block";
+      shutterBtn.textContent = "📸 Foto maken";
+      shutterBtn.addEventListener("click", captureLiveCameraFrame);
+      box.appendChild(shutterBtn);
+
+      if (state.exercise.photoObjectUrl) {
+        const cancelRetakeBtn = document.createElement("button");
+        cancelRetakeBtn.type = "button";
+        cancelRetakeBtn.className = "btn btn-ghost btn-sm";
+        cancelRetakeBtn.textContent = "Vorige foto behouden";
+        cancelRetakeBtn.addEventListener("click", () => {
+          stopCameraStream();
+          renderPictureChallengeUI();
+        });
+        box.appendChild(cancelRetakeBtn);
+      }
+
+      els.exerciseInteractive.appendChild(box);
+      els.exerciseInteractive.classList.remove("hidden");
+      return;
+    }
+
+    // 2. Camera starting spinner state
+    if (status === "starting") {
+      const loadingBtn = document.createElement("button");
+      loadingBtn.type = "button";
+      loadingBtn.className = "btn btn-primary btn-block";
+      loadingBtn.disabled = true;
+      loadingBtn.textContent = "📷 Camera openen…";
+      box.appendChild(loadingBtn);
+      els.exerciseInteractive.appendChild(box);
+      els.exerciseInteractive.classList.remove("hidden");
+      return;
+    }
+
+    // 3. Permission explicitly denied — NO file fallback (retry permission or skip)
+    if (status === "denied") {
+      const permBox = document.createElement("div");
+      permBox.className = "camera-permission-box";
+      permBox.innerHTML = `
+        <p><strong>Cameratoegang geweigerd</strong><br />Zonder camera kun je deze opdracht niet uitvoeren. Geef alsnog toestemming of sla de opdracht over.</p>
+        <p class="camera-permission-hint">Werkt de knop niet? Zet Camera dan aan via het instellingen-icoon in je adresbalk en vernieuw.</p>
+      `;
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-primary btn-block";
+      retryBtn.textContent = "📷 Toch toestemming geven";
+      retryBtn.addEventListener("click", startLiveCamera);
+      permBox.appendChild(retryBtn);
+      box.appendChild(permBox);
+      els.exerciseInteractive.appendChild(box);
+      els.exerciseInteractive.classList.remove("hidden");
+      return;
+    }
+
+    // 4. Preview of captured photo (if already taken / restored from IndexedDB)
     if (state.exercise.photoObjectUrl) {
       const img = document.createElement("img");
       img.src = state.exercise.photoObjectUrl;
@@ -1416,43 +1937,596 @@
       box.appendChild(img);
     }
 
-    const label = document.createElement("label");
-    label.className = "btn btn-primary btn-block";
-    label.innerHTML = `<span>${state.exercise.photoObjectUrl ? "📷 Nieuwe foto maken" : "📷 Maak een foto"}</span>`;
+    // 5. Outdated device fallback (only when getUserMedia is genuinely unsupported/unavailable)
+    const hasLiveCameraSupport = Boolean(
+      navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function"
+    );
+    if (status === "unsupported" || !hasLiveCameraSupport) {
+      const legacyNote = document.createElement("p");
+      legacyNote.className = "audio-meter-status";
+      legacyNote.textContent =
+        "Live camera wordt niet ondersteund op dit toestel. Gebruik de apparaat-camera hieronder.";
+      box.appendChild(legacyNote);
 
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = "image/*";
-    input.setAttribute("capture", "environment");
-    input.hidden = true;
+      const label = document.createElement("label");
+      label.className = "btn btn-primary btn-block";
+      label.innerHTML = `<span>${
+        state.exercise.photoObjectUrl ? "📷 Nieuwe foto maken" : "📷 Maak een foto"
+      }</span>`;
 
-    input.addEventListener("change", (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      if (state.exercise.photoObjectUrl) {
-        URL.revokeObjectURL(state.exercise.photoObjectUrl);
-      }
-      state.exercise.photoObjectUrl = URL.createObjectURL(file);
-      state.exercise.solved = true;
-      stopExerciseTimer();
-      lockPendingExercisePoints(currentCheckpoint());
-      setExerciseFeedback("Foto vastgelegd!", "success");
-      renderPictureChallengeUI();
-      updateCompleteButtonState();
-    });
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "image/*";
+      input.setAttribute("capture", "user");
+      input.hidden = true;
+      input.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        processFallbackPhotoFile(file);
+        e.target.value = "";
+      });
+      label.appendChild(input);
+      box.appendChild(label);
+    } else {
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "btn btn-primary btn-block";
+      openBtn.textContent = state.exercise.photoObjectUrl
+        ? "📷 Nieuwe foto maken"
+        : "📷 Open camera";
+      openBtn.addEventListener("click", startLiveCamera);
+      box.appendChild(openBtn);
+    }
 
-    label.appendChild(input);
-    box.appendChild(label);
     els.exerciseInteractive.appendChild(box);
     els.exerciseInteractive.classList.remove("hidden");
   }
 
-  function renderAudioChallengeUI() {
-    els.exerciseInteractive.innerHTML = "";
-    const box = document.createElement("div");
-    box.className = "capture-box";
+  // --- Audio Challenge: Mode A (Active Sound Duration) & Mode B (Speech nl-NL + Unlimited Keywords) ---
 
-    const isRecording = Boolean(state.exercise.mediaRecorder);
+  function normalizeDutchAnswer(str) {
+    return String(str || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function escapeRegex(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function matchesAcceptedKeywords(transcript, keywords) {
+    const normInput = normalizeDutchAnswer(transcript);
+    if (!normInput || !Array.isArray(keywords) || keywords.length === 0) return false;
+    for (let i = 0; i < keywords.length; i++) {
+      const normKw = normalizeDutchAnswer(keywords[i]);
+      if (!normKw) continue;
+      if (normInput === normKw) return true;
+      const re = new RegExp(`(^|\\s)${escapeRegex(normKw)}($|\\s)`);
+      if (re.test(normInput)) return true;
+    }
+    return false;
+  }
+
+  function pickSupportedAudioMimeType() {
+    if (typeof window.MediaRecorder === "undefined" || !window.MediaRecorder.isTypeSupported) {
+      return "";
+    }
+    const candidates = [
+      "audio/mp4",
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        if (window.MediaRecorder.isTypeSupported(candidates[i])) {
+          return candidates[i];
+        }
+      } catch {
+        // Ignore
+      }
+    }
+    return "";
+  }
+
+  function finalizeSoundRecordingAttempt() {
+    const cp = currentCheckpoint();
+    const requiredSecs = Math.max(1, Number(cp && cp.minSoundSeconds) || 3);
+    const activeSecs = state.exercise.activeSoundSeconds || 0;
+
+    if (activeSecs >= requiredSecs) {
+      state.exercise.solved = true;
+      stopExerciseTimer();
+      lockPendingExercisePoints(cp);
+      setExerciseFeedback("Geluid goedgekeurd! 🎙️", "success");
+    } else {
+      const heardLabel = activeSecs.toFixed(1).replace(".", ",");
+      setExerciseFeedback(
+        `Te weinig actief geluid gehoord (${heardLabel} van ${requiredSecs} sec). Praat of zing duidelijker en probeer het nog eens.`,
+        "error"
+      );
+    }
+    renderAudioChallengeUI();
+    updateCompleteButtonState();
+  }
+
+  function stopAndValidateSoundRecording() {
+    const activeRecorder = state.exercise.mediaRecorder;
+    if (state.exercise.recordingTimer) {
+      clearInterval(state.exercise.recordingTimer);
+      state.exercise.recordingTimer = null;
+    }
+    stopAudioAnalysis();
+    state.exercise.audioRecording = false;
+
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      // Wait for MediaRecorder onstop to flush final audio blob, then validate
+      try {
+        activeRecorder.stop();
+        return;
+      } catch {
+        // Fall through if stop fails
+      }
+    }
+
+    if (state.exercise.recordingStream) {
+      state.exercise.recordingStream.getTracks().forEach((t) => t.stop());
+      state.exercise.recordingStream = null;
+    }
+    state.exercise.mediaRecorder = null;
+    finalizeSoundRecordingAttempt();
+  }
+
+  async function startMicrophoneRecording() {
+    setExerciseFeedback("", "");
+    state.exercise.audioError = null;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      state.exercise.audioError = "unsupported";
+      renderAudioChallengeUI();
+      return;
+    }
+
+    // Create/resume AudioContext synchronously in the click handler (required on iOS Safari)
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    if (AudioCtx) {
+      try {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume().catch(() => {});
+        }
+      } catch {
+        audioCtx = null;
+      }
+    }
+
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: true,
+        },
+      });
+    } catch (err) {
+      const name = err && err.name ? err.name : "";
+      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+        if (audioCtx) audioCtx.close().catch(() => {});
+        state.exercise.audioError = "denied";
+        renderAudioChallengeUI();
+        return;
+      }
+      // Retry with plain { audio: true } if constraints weren't supported
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err2) {
+        if (audioCtx) audioCtx.close().catch(() => {});
+        const name2 = err2 && err2.name ? err2.name : "";
+        state.exercise.audioError =
+          name2 === "NotAllowedError" || name2 === "PermissionDeniedError" ? "denied" : "error";
+        renderAudioChallengeUI();
+        return;
+      }
+    }
+
+    // If modal closed or timed out while user was on permission prompt
+    if (els.modalExercise.classList.contains("hidden") || state.exercise.timedOut) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (audioCtx) audioCtx.close().catch(() => {});
+      return;
+    }
+
+    state.exercise.recordingStream = stream;
+    state.exercise.recordingChunks = [];
+    state.exercise.recordingSeconds = 0;
+    state.exercise.activeSoundSeconds = 0;
+    state.exercise.currentVolumeLevel = 0;
+    state.exercise.audioRecording = true;
+
+    // 1. Live Web Audio API RMS volume analyzer (counts ONLY non-silent sound)
+    if (audioCtx) {
+      try {
+        if (audioCtx.state === "suspended") {
+          await audioCtx.resume();
+        }
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.25;
+        source.connect(analyser);
+        state.exercise.audioContext = audioCtx;
+        state.exercise.audioAnalyser = analyser;
+
+        const timeData = new Uint8Array(analyser.fftSize);
+        const cp = currentCheckpoint();
+        const requiredSecs = Math.max(1, Number(cp && cp.minSoundSeconds) || 3);
+
+        state.exercise.audioSampleInterval = setInterval(() => {
+          if (!state.exercise.audioRecording || !state.exercise.audioAnalyser) return;
+          analyser.getByteTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            const norm = (timeData[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          const isActiveSound = rms >= AUDIO_RMS_THRESHOLD;
+          if (isActiveSound) {
+            state.exercise.activeSoundSeconds += AUDIO_SAMPLE_INTERVAL_MS / 1000;
+          }
+          const levelPct = Math.min(100, Math.round((rms / 0.16) * 100));
+          state.exercise.currentVolumeLevel = levelPct;
+
+          // Update DOM meter live without re-rendering whole box
+          const levelEl = document.getElementById("audio-level-fill");
+          const progEl = document.getElementById("audio-progress-fill");
+          const counterEl = document.getElementById("audio-active-counter");
+          const statusEl = document.getElementById("audio-meter-status");
+
+          if (levelEl) {
+            levelEl.style.width = `${levelPct}%`;
+            levelEl.classList.toggle("active", isActiveSound);
+          }
+          const progressPct = Math.min(
+            100,
+            Math.round((state.exercise.activeSoundSeconds / requiredSecs) * 100)
+          );
+          const reached = state.exercise.activeSoundSeconds >= requiredSecs;
+          if (progEl) {
+            progEl.style.width = `${progressPct}%`;
+            progEl.classList.toggle("ready", reached);
+          }
+          if (counterEl) {
+            const shown = Math.min(requiredSecs, state.exercise.activeSoundSeconds)
+              .toFixed(1)
+              .replace(".", ",");
+            counterEl.textContent = `${shown} / ${requiredSecs} sec geluid`;
+          }
+          if (statusEl) {
+            statusEl.textContent = reached
+              ? "✓ Voldoende geluid! Tik op Opname stoppen als jullie klaar zijn."
+              : isActiveSound
+              ? "Geluid gehoord — ga door!"
+              : "Stilte telt niet mee — praat, zing of maak geluid.";
+          }
+        }, AUDIO_SAMPLE_INTERVAL_MS);
+      } catch {
+        // Fallback if Web Audio API fails
+      }
+    }
+
+    // 2. Optional MediaRecorder for playback (safe wrapper so iOS quirks never break validation)
+    if (typeof window.MediaRecorder !== "undefined") {
+      try {
+        const mimeType = pickSupportedAudioMimeType();
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+        state.exercise.mediaRecorder = recorder;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            state.exercise.recordingChunks.push(ev.data);
+          }
+        };
+
+        recorder.onstop = () => {
+          if (state.exercise.recordingStream) {
+            state.exercise.recordingStream.getTracks().forEach((t) => t.stop());
+            state.exercise.recordingStream = null;
+          }
+          state.exercise.mediaRecorder = null;
+          state.exercise.audioRecording = false;
+
+          if (state.exercise.recordingChunks.length > 0) {
+            const blob = new Blob(state.exercise.recordingChunks, {
+              type: recorder.mimeType || mimeType || "audio/mp4",
+            });
+            if (state.exercise.audioObjectUrl) {
+              URL.revokeObjectURL(state.exercise.audioObjectUrl);
+            }
+            state.exercise.audioObjectUrl = URL.createObjectURL(blob);
+          }
+          finalizeSoundRecordingAttempt();
+        };
+
+        recorder.start(250);
+      } catch {
+        state.exercise.mediaRecorder = null;
+      }
+    }
+
+    renderAudioChallengeUI();
+
+    state.exercise.recordingTimer = setInterval(() => {
+      state.exercise.recordingSeconds += 1;
+      const el = document.getElementById("rec-elapsed");
+      if (el) {
+        el.textContent = `Opnemen… ${formatClock(state.exercise.recordingSeconds)}`;
+      }
+    }, 1000);
+  }
+
+  function handleSpeechCandidateAnswer(candidates, fromTyping = false) {
+    const cp = currentCheckpoint();
+    if (!cp || state.exercise.solved || state.exercise.timedOut) return;
+    const keywords = Array.isArray(cp.acceptedKeywords) ? cp.acceptedKeywords : [];
+    const list = Array.isArray(candidates) ? candidates : [candidates];
+
+    const matched = list.some((text) => matchesAcceptedKeywords(text, keywords));
+    if (matched) {
+      state.exercise.solved = true;
+      stopSpeechRecognition();
+      stopExerciseTimer();
+      lockPendingExercisePoints(cp);
+      setExerciseFeedback("Goed antwoord! 🎉", "success");
+      renderAudioChallengeUI();
+      updateCompleteButtonState();
+      return;
+    }
+
+    if (fromTyping) {
+      setExerciseFeedback("Helaas, probeer het opnieuw.", "error");
+      return;
+    }
+
+    state.exercise.speechAttempts += 1;
+    const heard = (list[0] || "").trim();
+    state.exercise.speechLastHeard = heard;
+    if (state.exercise.speechAttempts >= 2) {
+      state.exercise.speechTypingOpen = true;
+      setExerciseFeedback(
+        heard
+          ? `Gehoord: “${heard}” — niet herkend. Typ het antwoord hieronder.`
+          : "Spraak niet goed herkend. Typ het antwoord hieronder.",
+        "error"
+      );
+    } else {
+      setExerciseFeedback(
+        heard
+          ? `Gehoord: “${heard}” — niet herkend. Probeer nog eens duidelijk te spreken.`
+          : "Niets gehoord. Probeer nog eens duidelijk te spreken.",
+        "error"
+      );
+    }
+    renderAudioChallengeUI();
+  }
+
+  function startDutchSpeechRecognition() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      state.exercise.speechUnsupported = true;
+      state.exercise.speechTypingOpen = true;
+      renderAudioChallengeUI();
+      return;
+    }
+
+    stopSpeechRecognition();
+    setExerciseFeedback("", "");
+    state.exercise.audioError = null;
+    state.exercise.speechLastHeard = "";
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "nl-NL";
+      rec.interimResults = true;
+      rec.continuous = false;
+      rec.maxAlternatives = 5;
+
+      let gotFinalResult = false;
+      let hadError = false;
+
+      rec.onresult = (event) => {
+        const result = event.results[event.results.length - 1];
+        if (!result) return;
+        const primaryText = (result[0] && result[0].transcript) || "";
+        state.exercise.speechLastHeard = primaryText;
+
+        const heardEl = document.getElementById("speech-heard-live");
+        if (heardEl && primaryText) {
+          heardEl.textContent = `Gehoord: “${primaryText}”`;
+          heardEl.classList.remove("hidden");
+        }
+
+        if (result.isFinal) {
+          gotFinalResult = true;
+          const alts = [];
+          for (let i = 0; i < result.length; i++) {
+            if (result[i] && result[i].transcript) alts.push(result[i].transcript);
+          }
+          state.exercise.speechListening = false;
+          state.exercise.speechRecognition = null;
+          handleSpeechCandidateAnswer(alts, false);
+        }
+      };
+
+      rec.onerror = (event) => {
+        hadError = true;
+        const code = event && event.error ? event.error : "";
+        state.exercise.speechListening = false;
+        state.exercise.speechRecognition = null;
+
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          state.exercise.audioError = "denied";
+          state.exercise.speechTypingOpen = true;
+          setExerciseFeedback(
+            "Microfoontoegang geweigerd. Je kunt hieronder toch toestemming geven of het antwoord typen.",
+            "error"
+          );
+          renderAudioChallengeUI();
+          return;
+        }
+        if (code === "aborted") return;
+
+        handleSpeechCandidateAnswer([""], false);
+      };
+
+      rec.onend = () => {
+        const wasListening = state.exercise.speechListening;
+        state.exercise.speechListening = false;
+        state.exercise.speechRecognition = null;
+        if (wasListening && !gotFinalResult && !hadError && !state.exercise.solved) {
+          handleSpeechCandidateAnswer([state.exercise.speechLastHeard || ""], false);
+        } else {
+          renderAudioChallengeUI();
+        }
+      };
+
+      state.exercise.speechRecognition = rec;
+      state.exercise.speechListening = true;
+      renderAudioChallengeUI();
+      rec.start();
+    } catch {
+      state.exercise.speechListening = false;
+      state.exercise.speechTypingOpen = true;
+      setExerciseFeedback("Spraakherkenning kon niet starten. Typ het antwoord hieronder.", "error");
+      renderAudioChallengeUI();
+    }
+  }
+
+  function renderSpeechAudioUI(box, cp) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec && !state.exercise.speechUnsupported) {
+      state.exercise.speechUnsupported = true;
+      state.exercise.speechTypingOpen = true;
+    }
+
+    if (state.exercise.solved) {
+      const doneNote = document.createElement("p");
+      doneNote.className = "audio-meter-status";
+      doneNote.textContent = "Antwoord goedgekeurd! Tik op Voltooien om verder te gaan.";
+      box.appendChild(doneNote);
+      return;
+    }
+
+    if (!state.exercise.speechUnsupported) {
+      if (state.exercise.speechListening) {
+        const rec = document.createElement("div");
+        rec.className = "rec-indicator";
+        rec.innerHTML = `<span class="rec-dot"></span><span>Luisteren… spreek duidelijk</span>`;
+        box.appendChild(rec);
+
+        const heardLive = document.createElement("div");
+        heardLive.id = "speech-heard-live";
+        heardLive.className = state.exercise.speechLastHeard
+          ? "speech-heard-box"
+          : "speech-heard-box hidden";
+        heardLive.textContent = state.exercise.speechLastHeard
+          ? `Gehoord: “${state.exercise.speechLastHeard}”`
+          : "";
+        box.appendChild(heardLive);
+
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "btn btn-danger btn-block";
+        stopBtn.textContent = "Stop met luisteren";
+        stopBtn.addEventListener("click", () => {
+          if (state.exercise.speechRecognition) {
+            try {
+              state.exercise.speechRecognition.stop();
+            } catch {
+              stopSpeechRecognition();
+              renderAudioChallengeUI();
+            }
+          }
+        });
+        box.appendChild(stopBtn);
+      } else {
+        const speakBtn = document.createElement("button");
+        speakBtn.type = "button";
+        speakBtn.className = "btn btn-primary btn-block";
+        speakBtn.textContent =
+          state.exercise.audioError === "denied"
+            ? "🎙️ Toch microfoon toestaan"
+            : state.exercise.speechAttempts > 0
+            ? "🎙️ Nog eens inspreken"
+            : "🎙️ Spreek antwoord in";
+        speakBtn.addEventListener("click", startDutchSpeechRecognition);
+        box.appendChild(speakBtn);
+      }
+    } else {
+      const note = document.createElement("p");
+      note.className = "audio-meter-status";
+      note.textContent =
+        "Spraakherkenning wordt niet ondersteund in deze browser — typ je antwoord hieronder.";
+      box.appendChild(note);
+    }
+
+    if (state.exercise.speechTypingOpen) {
+      const form = document.createElement("form");
+      form.className = "speech-typing-row";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "speech-typing-input";
+      input.placeholder = "Typ je antwoord…";
+      input.autocomplete = "off";
+      input.value = state.exercise.speechTypedValue || "";
+      input.addEventListener("input", () => {
+        state.exercise.speechTypedValue = input.value;
+      });
+
+      const checkBtn = document.createElement("button");
+      checkBtn.type = "submit";
+      checkBtn.className = "btn btn-primary btn-sm";
+      checkBtn.textContent = "Controleer";
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const val = (input.value || "").trim();
+        if (!val) {
+          input.focus();
+          return;
+        }
+        handleSpeechCandidateAnswer([val], true);
+      });
+
+      form.appendChild(input);
+      form.appendChild(checkBtn);
+      box.appendChild(form);
+    } else if (!state.exercise.speechListening) {
+      const toggleLink = document.createElement("button");
+      toggleLink.type = "button";
+      toggleLink.className = "speech-toggle-link";
+      toggleLink.textContent = "Liever typen?";
+      toggleLink.addEventListener("click", () => {
+        state.exercise.speechTypingOpen = true;
+        renderAudioChallengeUI();
+        const input = els.exerciseInteractive.querySelector(".speech-typing-input");
+        if (input) input.focus();
+      });
+      box.appendChild(toggleLink);
+    }
+  }
+
+  function renderSoundAudioUI(box, cp) {
+    const requiredSecs = Math.max(1, Number(cp && cp.minSoundSeconds) || 3);
+    const isRecording = Boolean(state.exercise.audioRecording);
 
     if (state.exercise.audioObjectUrl && !isRecording) {
       const audio = document.createElement("audio");
@@ -1464,39 +2538,97 @@
     if (isRecording) {
       const rec = document.createElement("div");
       rec.className = "rec-indicator";
-      rec.innerHTML = `<span class="rec-dot"></span><span id="rec-elapsed">Opnemen… ${formatClock(state.exercise.recordingSeconds)}</span>`;
+      rec.innerHTML = `<span class="rec-dot"></span><span id="rec-elapsed">Opnemen… ${formatClock(
+        state.exercise.recordingSeconds
+      )}</span>`;
       box.appendChild(rec);
+
+      const meter = document.createElement("div");
+      meter.className = "audio-meter-panel";
+      const shown = Math.min(requiredSecs, state.exercise.activeSoundSeconds || 0)
+        .toFixed(1)
+        .replace(".", ",");
+      const progPct = Math.min(
+        100,
+        Math.round(((state.exercise.activeSoundSeconds || 0) / requiredSecs) * 100)
+      );
+      const reached = (state.exercise.activeSoundSeconds || 0) >= requiredSecs;
+      meter.innerHTML = `
+        <div class="audio-meter-header">
+          <span>Geluidsniveau</span>
+          <span id="audio-active-counter">${shown} / ${requiredSecs} sec geluid</span>
+        </div>
+        <div class="audio-level-track"><div id="audio-level-fill" class="audio-level-fill" style="width:${
+          state.exercise.currentVolumeLevel || 0
+        }%"></div></div>
+        <div class="audio-progress-track"><div id="audio-progress-fill" class="audio-progress-fill ${
+          reached ? "ready" : ""
+        }" style="width:${progPct}%"></div></div>
+        <p id="audio-meter-status" class="audio-meter-status">${
+          reached
+            ? "✓ Voldoende geluid! Tik op Opname stoppen als jullie klaar zijn."
+            : "Stilte telt niet mee — praat, zing of maak geluid."
+        }</p>
+      `;
+      box.appendChild(meter);
 
       const stopBtn = document.createElement("button");
       stopBtn.type = "button";
       stopBtn.className = "btn btn-danger btn-block";
       stopBtn.textContent = "Opname stoppen";
-      stopBtn.addEventListener("click", () => {
-        stopAudioRecording();
-      });
+      stopBtn.addEventListener("click", stopAndValidateSoundRecording);
       box.appendChild(stopBtn);
+      return;
+    }
+
+    if (state.exercise.audioError === "denied") {
+      const permBox = document.createElement("div");
+      permBox.className = "camera-permission-box";
+      permBox.innerHTML = `
+        <p><strong>Microfoontoegang geweigerd</strong><br />Geef alsnog toestemming voor je microfoon om deze opdracht op te nemen, of sla de opdracht over.</p>
+        <p class="camera-permission-hint">Werkt de knop niet? Zet Microfoon dan aan via het instellingen-icoon in je adresbalk.</p>
+      `;
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-primary btn-block";
+      retryBtn.textContent = "🎙️ Toch toestemming geven";
+      retryBtn.addEventListener("click", startMicrophoneRecording);
+      permBox.appendChild(retryBtn);
+      box.appendChild(permBox);
+    } else if (state.exercise.audioError === "unsupported" || state.exercise.audioError === "error") {
+      const errNote = document.createElement("p");
+      errNote.className = "audio-meter-status";
+      errNote.textContent =
+        "De microfoon kon niet worden geopend op dit toestel. Controleer of je in Safari of Chrome zit en probeer het nog eens.";
+      box.appendChild(errNote);
+
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "btn btn-primary btn-block";
+      retryBtn.textContent = "🎙️ Opnieuw proberen";
+      retryBtn.addEventListener("click", startMicrophoneRecording);
+      box.appendChild(retryBtn);
     } else {
-      const canRecord = Boolean(
-        navigator.mediaDevices &&
-          navigator.mediaDevices.getUserMedia &&
-          typeof window.MediaRecorder !== "undefined"
-      );
+      const hint = document.createElement("p");
+      hint.className = "audio-meter-status";
+      hint.textContent = `Neem minimaal ${requiredSecs} ${
+        requiredSecs === 1 ? "seconde" : "seconden"
+      } actief geluid op (stilte telt niet mee).`;
+      box.appendChild(hint);
 
-      if (canRecord) {
-        const startBtn = document.createElement("button");
-        startBtn.type = "button";
-        startBtn.className = "btn btn-primary btn-block";
-        startBtn.textContent = state.exercise.audioObjectUrl
-          ? "🎙️ Opnieuw opnemen"
-          : "🎙️ Start opname";
-        startBtn.addEventListener("click", startMicrophoneRecording);
-        box.appendChild(startBtn);
-      }
+      const startBtn = document.createElement("button");
+      startBtn.type = "button";
+      startBtn.className = "btn btn-primary btn-block";
+      startBtn.textContent = state.exercise.solved ? "🎙️ Opnieuw opnemen" : "🎙️ Start opname";
+      startBtn.addEventListener("click", startMicrophoneRecording);
+      box.appendChild(startBtn);
+    }
 
-      // Fallback file picker in case microphone permission is restricted
+    // Demo-only file upload helper (hidden for real players)
+    if (isDemoMode) {
       const fallbackLabel = document.createElement("label");
       fallbackLabel.className = "btn btn-ghost btn-sm";
-      fallbackLabel.innerHTML = "<span>Of kies een audiobestand</span>";
+      fallbackLabel.innerHTML = "<span>[Demo] Kies audiobestand</span>";
       const fileInput = document.createElement("input");
       fileInput.type = "file";
       fileInput.accept = "audio/*";
@@ -1518,72 +2650,23 @@
       fallbackLabel.appendChild(fileInput);
       box.appendChild(fallbackLabel);
     }
+  }
+
+  function renderAudioChallengeUI() {
+    const cp = currentCheckpoint();
+    els.exerciseInteractive.innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "capture-box";
+
+    const mode = cp && cp.audioValidationMode === "speech" ? "speech" : "sound";
+    if (mode === "speech") {
+      renderSpeechAudioUI(box, cp);
+    } else {
+      renderSoundAudioUI(box, cp);
+    }
 
     els.exerciseInteractive.appendChild(box);
     els.exerciseInteractive.classList.remove("hidden");
-  }
-
-  async function startMicrophoneRecording() {
-    setExerciseFeedback("", "");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      state.exercise.recordingStream = stream;
-      state.exercise.recordingChunks = [];
-      state.exercise.recordingSeconds = 0;
-
-      const recorder = new MediaRecorder(stream);
-      state.exercise.mediaRecorder = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          state.exercise.recordingChunks.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        if (state.exercise.recordingTimer) {
-          clearInterval(state.exercise.recordingTimer);
-          state.exercise.recordingTimer = null;
-        }
-        if (state.exercise.recordingStream) {
-          state.exercise.recordingStream.getTracks().forEach((t) => t.stop());
-          state.exercise.recordingStream = null;
-        }
-        state.exercise.mediaRecorder = null;
-
-        if (state.exercise.recordingChunks.length > 0) {
-          const blob = new Blob(state.exercise.recordingChunks, {
-            type: recorder.mimeType || "audio/webm",
-          });
-          if (state.exercise.audioObjectUrl) {
-            URL.revokeObjectURL(state.exercise.audioObjectUrl);
-          }
-          state.exercise.audioObjectUrl = URL.createObjectURL(blob);
-          state.exercise.solved = true;
-          stopExerciseTimer();
-          lockPendingExercisePoints(currentCheckpoint());
-          setExerciseFeedback("Audio opgenomen!", "success");
-        }
-        renderAudioChallengeUI();
-        updateCompleteButtonState();
-      };
-
-      recorder.start();
-      renderAudioChallengeUI();
-
-      state.exercise.recordingTimer = setInterval(() => {
-        state.exercise.recordingSeconds += 1;
-        const el = document.getElementById("rec-elapsed");
-        if (el) {
-          el.textContent = `Opnemen… ${formatClock(state.exercise.recordingSeconds)}`;
-        }
-      }, 1000);
-    } catch {
-      setExerciseFeedback(
-        "Microfoontoegang geweigerd of niet beschikbaar. Kies hieronder een audiobestand of sta microfoontoegang toe.",
-        "error"
-      );
-    }
   }
 
   function renderLocationChallengeUI() {
@@ -1741,6 +2824,28 @@
     } else if (type === "picture") {
       if (!state.exercise.timedOut) {
         renderPictureChallengeUI();
+        if (isFreshOpen && !state.exercise.photoObjectUrl) {
+          const routeId = (state.route && state.route.id) || state.routeId || "default";
+          const expectedIndex = state.currentIndex;
+          loadPhotoFromDb(routeId, target.id).then((stored) => {
+            if (
+              !stored ||
+              !stored.blob ||
+              state.currentIndex !== expectedIndex ||
+              state.exercise.index !== expectedIndex ||
+              state.exercise.photoObjectUrl
+            ) {
+              return;
+            }
+            state.exercise.photoObjectUrl = URL.createObjectURL(stored.blob);
+            state.exercise.solved = true;
+            stopExerciseTimer();
+            lockPendingExercisePoints(target);
+            setExerciseFeedback("Opgeslagen foto hersteld!", "success");
+            renderPictureChallengeUI();
+            updateCompleteButtonState();
+          });
+        }
       } else {
         els.exerciseInteractive.classList.add("hidden");
       }
@@ -1775,6 +2880,8 @@
   }
 
   function closeExerciseModal() {
+    stopCameraStream();
+    stopSpeechRecognition();
     els.modalExercise.classList.add("hidden");
   }
 
@@ -1891,7 +2998,9 @@
 
   function restartRoute() {
     if (!isDemoMode) return;
+    const rid = (state.route && state.route.id) || state.routeId || "default";
     clearProgress();
+    clearRoutePhotosFromDb(rid);
     resetExerciseState();
     state.currentIndex = 0;
     state.score = 0;

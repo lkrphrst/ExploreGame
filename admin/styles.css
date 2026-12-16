@@ -799,6 +799,74 @@ textarea:focus {
   border-color: #7c3aed !important;
 }
 
+/* Audio Verification Keyword Chips */
+.field-mini-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.keyword-count-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #475569;
+  background: #f1f5f9;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.keyword-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.keyword-add-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.keywords-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.keyword-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+  border-radius: 999px;
+  padding: 4px 8px 4px 10px;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.keyword-chip-del {
+  border: none;
+  background: transparent;
+  color: #1e40af;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 0.9rem;
+  line-height: 1;
+  font-weight: 700;
+}
+
+.keyword-chip-del:hover {
+  color: #dc2626;
+}
+
+.keywords-empty-hint {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  font-style: italic;
+}
+
 .cp-meta-badges {
   display: flex;
   flex-wrap: wrap;

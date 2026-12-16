@@ -45,6 +45,7 @@ ACTIVE_ROUTE_FILE = DATA_DIR / "active-route.json"
 ROUTE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 ALLOWED_EXERCISE_TYPES = ("text", "multiple_choice", "picture", "audio", "location")
 ALLOWED_MEDIA_TYPES = ("none", "image", "audio")
+ALLOWED_AUDIO_MODES = ("sound", "speech")
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 ALLOWED_AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".ogg", ".webm", ".aac"}
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -338,6 +339,43 @@ def validate_and_normalize_route(payload: dict) -> dict:
                 correct_idx = 0
             normalized_cp["options"] = clean_opts
             normalized_cp["correctOptionIndex"] = correct_idx
+
+        if exercise_type == "audio":
+            audio_mode = str(cp.get("audioValidationMode", "sound") or "sound").strip().lower()
+            if audio_mode not in ALLOWED_AUDIO_MODES:
+                audio_mode = "sound"
+            try:
+                min_sound_secs = int(round(float(cp.get("minSoundSeconds", 3))))
+            except (TypeError, ValueError):
+                min_sound_secs = 3
+            min_sound_secs = max(1, min(30, min_sound_secs))
+
+            raw_keywords = cp.get("acceptedKeywords")
+            clean_keywords = []
+            seen_lower = set()
+            if isinstance(raw_keywords, list):
+                for kw in raw_keywords:
+                    text = " ".join(str(kw or "").strip().split())[:120]
+                    key = text.lower()
+                    if text and key not in seen_lower:
+                        seen_lower.add(key)
+                        clean_keywords.append(text)
+            elif isinstance(raw_keywords, str):
+                for part in re.split(r"[,\n;]+", raw_keywords):
+                    text = " ".join(part.strip().split())[:120]
+                    key = text.lower()
+                    if text and key not in seen_lower:
+                        seen_lower.add(key)
+                        clean_keywords.append(text)
+
+            if audio_mode == "speech" and len(clean_keywords) == 0:
+                raise ValueError(
+                    f"Checkpoint #{idx + 1} speech recognition requires at least 1 accepted keyword."
+                )
+
+            normalized_cp["audioValidationMode"] = audio_mode
+            normalized_cp["minSoundSeconds"] = min_sound_secs
+            normalized_cp["acceptedKeywords"] = clean_keywords[:200]
 
         if exercise_type == "location":
             raw_tlat = cp.get("targetLocationLat")

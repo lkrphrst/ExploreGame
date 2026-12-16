@@ -218,6 +218,54 @@
                   <div id="mc-options-list" class="mc-options-list"></div>
                 </div>
 
+                <div id="cp-audio-panel" class="nested-sub-panel hidden">
+                  <span class="sub-panel-title">Audio Verification</span>
+                  <label class="field">
+                    <span>Verification Method</span>
+                    <select id="cp-audio-mode" class="route-select">
+                      <option value="sound">Sound / Volume Check (non-silent duration)</option>
+                      <option value="speech">Speech Recognition (nl-NL keywords)</option>
+                    </select>
+                  </label>
+
+                  <div id="cp-audio-sound-settings" class="form-stack">
+                    <label class="field">
+                      <span>Required Active Sound (seconds)</span>
+                      <div class="timed-input-row">
+                        <input id="cp-audio-min-seconds" type="number" min="1" max="30" step="1" value="3" />
+                        <div class="preset-pills audio-sec-presets">
+                          <button type="button" class="mini-pill" data-sound-seconds="2">2s</button>
+                          <button type="button" class="mini-pill" data-sound-seconds="3">3s</button>
+                          <button type="button" class="mini-pill" data-sound-seconds="5">5s</button>
+                          <button type="button" class="mini-pill" data-sound-seconds="8">8s</button>
+                        </div>
+                      </div>
+                    </label>
+                    <p class="field-hint">
+                      Counts only active sound above silence (pauses do not count). Default: 3 seconds.
+                    </p>
+                  </div>
+
+                  <div id="cp-audio-speech-settings" class="form-stack hidden">
+                    <div class="field-label-row">
+                      <span class="field-mini-label">Accepted Words &amp; Synonyms</span>
+                      <span id="cp-audio-keywords-count" class="keyword-count-badge">0 words</span>
+                    </div>
+                    <div class="keyword-add-row">
+                      <input
+                        id="cp-audio-keyword-input"
+                        type="text"
+                        placeholder="Type word(s) or paste comma-separated synonyms..."
+                      />
+                      <button id="btn-add-audio-keyword" class="btn btn-sm btn-secondary" type="button">+ Add</button>
+                    </div>
+                    <div id="cp-audio-keywords-list" class="keywords-chip-list"></div>
+                    <p class="field-hint">
+                      Add as many synonyms or spelling variants as needed (press Enter or separate with commas). Players can also switch to typing; hard pass/fail (no speed bonus).
+                    </p>
+                  </div>
+                </div>
+
                 <div id="cp-location-panel" class="nested-sub-panel hidden">
                   <div class="section-header-row" style="margin-bottom:4px;">
                     <span class="sub-panel-title" style="margin:0;">Target Location</span>

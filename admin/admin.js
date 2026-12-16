@@ -113,6 +113,15 @@
     cpMcPanel: document.getElementById("cp-mc-panel"),
     btnAddMcOption: document.getElementById("btn-add-mc-option"),
     mcOptionsList: document.getElementById("mc-options-list"),
+    cpAudioPanel: document.getElementById("cp-audio-panel"),
+    cpAudioMode: document.getElementById("cp-audio-mode"),
+    cpAudioSoundSettings: document.getElementById("cp-audio-sound-settings"),
+    cpAudioMinSeconds: document.getElementById("cp-audio-min-seconds"),
+    cpAudioSpeechSettings: document.getElementById("cp-audio-speech-settings"),
+    cpAudioKeywordsCount: document.getElementById("cp-audio-keywords-count"),
+    cpAudioKeywordInput: document.getElementById("cp-audio-keyword-input"),
+    btnAddAudioKeyword: document.getElementById("btn-add-audio-keyword"),
+    cpAudioKeywordsList: document.getElementById("cp-audio-keywords-list"),
     cpLocationPanel: document.getElementById("cp-location-panel"),
     btnPickPhotoSpot: document.getElementById("btn-pick-photo-spot"),
     cpTargetLat: document.getElementById("cp-target-lat"),
@@ -986,6 +995,17 @@
       }
     }
 
+    if (cp.exerciseType === "audio") {
+      if (cp.audioValidationMode !== "sound" && cp.audioValidationMode !== "speech") {
+        cp.audioValidationMode = "sound";
+      }
+      const secs = Math.round(Number(cp.minSoundSeconds));
+      cp.minSoundSeconds = Number.isFinite(secs) ? Math.max(1, Math.min(30, secs)) : 3;
+      if (!Array.isArray(cp.acceptedKeywords)) {
+        cp.acceptedKeywords = [];
+      }
+    }
+
     if (cp.exerciseType === "location") {
       if (typeof cp.targetLocationLat !== "number" || Number.isNaN(cp.targetLocationLat)) {
         cp.targetLocationLat = Number((cp.lat + 0.00018).toFixed(6));
@@ -1033,6 +1053,71 @@
       els.mcOptionsList.appendChild(row);
     });
     els.btnAddMcOption.disabled = (cp.options || []).length >= 8;
+  }
+
+  function renderAudioSettings(cp) {
+    const mode = cp.audioValidationMode === "speech" ? "speech" : "sound";
+    els.cpAudioMode.value = mode;
+    els.cpAudioSoundSettings.classList.toggle("hidden", mode !== "sound");
+    els.cpAudioSpeechSettings.classList.toggle("hidden", mode !== "speech");
+    els.cpAudioMinSeconds.value = String(cp.minSoundSeconds || 3);
+
+    const keywords = Array.isArray(cp.acceptedKeywords) ? cp.acceptedKeywords : [];
+    els.cpAudioKeywordsCount.textContent = `${keywords.length} ${
+      keywords.length === 1 ? "word" : "words"
+    }`;
+    els.cpAudioKeywordsList.innerHTML = "";
+
+    if (keywords.length === 0) {
+      els.cpAudioKeywordsList.innerHTML =
+        '<span class="keywords-empty-hint">No keywords added yet — add at least 1 word to accept.</span>';
+      return;
+    }
+
+    keywords.forEach((word, idx) => {
+      const chip = document.createElement("span");
+      chip.className = "keyword-chip";
+      chip.innerHTML = `<span>${escapeHtml(word)}</span><button type="button" class="keyword-chip-del" title="Remove word" aria-label="Remove ${escapeHtml(
+        word
+      )}">&times;</button>`;
+      chip.querySelector(".keyword-chip-del").addEventListener("click", () => {
+        cp.acceptedKeywords.splice(idx, 1);
+        setDirty(true);
+        renderAudioSettings(cp);
+      });
+      els.cpAudioKeywordsList.appendChild(chip);
+    });
+  }
+
+  function addAudioKeywordsFromInput() {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp || cp.exerciseType !== "audio") return;
+    const raw = (els.cpAudioKeywordInput.value || "").trim();
+    if (!raw) return;
+    if (!Array.isArray(cp.acceptedKeywords)) cp.acceptedKeywords = [];
+
+    const existingLower = new Set(cp.acceptedKeywords.map((k) => k.toLowerCase()));
+    const parts = raw
+      .split(/[,;\n]+/)
+      .map((p) => p.trim().replace(/\s+/g, " ").slice(0, 120))
+      .filter(Boolean);
+
+    let added = 0;
+    parts.forEach((word) => {
+      const key = word.toLowerCase();
+      if (!existingLower.has(key) && cp.acceptedKeywords.length < 200) {
+        existingLower.add(key);
+        cp.acceptedKeywords.push(word);
+        added += 1;
+      }
+    });
+
+    els.cpAudioKeywordInput.value = "";
+    if (added > 0) {
+      setDirty(true);
+      renderAudioSettings(cp);
+    }
+    els.cpAudioKeywordInput.focus();
   }
 
   function renderMediaPanel(cp) {
@@ -1127,6 +1212,11 @@
     const isMc = cp.exerciseType === "multiple_choice";
     els.cpMcPanel.classList.toggle("hidden", !isMc);
     if (isMc) renderMcOptions(cp);
+
+    // Audio Verification panel
+    const isAudio = cp.exerciseType === "audio";
+    els.cpAudioPanel.classList.toggle("hidden", !isAudio);
+    if (isAudio) renderAudioSettings(cp);
 
     // Location Challenge panel
     const isLoc = cp.exerciseType === "location";
@@ -1410,6 +1500,17 @@
     const cp = state.route.checkpoints[state.selectedIndex];
     if (!cp) return;
     cp.exerciseType = els.cpExerciseType.value;
+    if (cp.exerciseType === "audio") {
+      if (cp.audioValidationMode !== "sound" && cp.audioValidationMode !== "speech") {
+        cp.audioValidationMode = "sound";
+      }
+      const secs = Math.round(Number(cp.minSoundSeconds));
+      cp.minSoundSeconds = Number.isFinite(secs) ? Math.max(1, Math.min(30, secs)) : 3;
+      if (!Array.isArray(cp.acceptedKeywords)) {
+        cp.acceptedKeywords = [];
+      }
+    }
+
     if (cp.exerciseType === "location") {
       if (!cp.mediaUrl) cp.mediaType = "none";
     } else if (cp.exerciseType === "picture") {
@@ -1517,6 +1618,43 @@
     cp.options.push(`Optie ${letters[cp.options.length] || cp.options.length + 1}`);
     setDirty(true);
     renderMcOptions(cp);
+  });
+
+  els.cpAudioMode.addEventListener("change", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp || cp.exerciseType !== "audio") return;
+    cp.audioValidationMode = els.cpAudioMode.value === "speech" ? "speech" : "sound";
+    setDirty(true);
+    renderAudioSettings(cp);
+  });
+
+  els.cpAudioMinSeconds.addEventListener("change", () => {
+    const cp = state.route.checkpoints[state.selectedIndex];
+    if (!cp || cp.exerciseType !== "audio") return;
+    const val = Math.max(1, Math.min(30, Math.round(Number(els.cpAudioMinSeconds.value) || 3)));
+    els.cpAudioMinSeconds.value = String(val);
+    cp.minSoundSeconds = val;
+    setDirty(true);
+  });
+
+  document.querySelectorAll(".audio-sec-presets .mini-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cp = state.route.checkpoints[state.selectedIndex];
+      if (!cp || cp.exerciseType !== "audio") return;
+      const secs = Math.max(1, Math.min(30, Number(btn.dataset.soundSeconds) || 3));
+      cp.minSoundSeconds = secs;
+      els.cpAudioMinSeconds.value = String(secs);
+      setDirty(true);
+    });
+  });
+
+  els.btnAddAudioKeyword.addEventListener("click", addAudioKeywordsFromInput);
+
+  els.cpAudioKeywordInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addAudioKeywordsFromInput();
+    }
   });
 
   els.btnPickPhotoSpot.addEventListener("click", () => {
