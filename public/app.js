@@ -74,9 +74,7 @@
       mcSelected: -1,
       wrongAttempts: 0,
       photoObjectUrl: null,
-      cameraStream: null,
-      cameraFacingMode: "user", // Default: selfie camera
-      cameraStatus: "idle", // idle | starting | live | denied | unsupported | error
+      photoProcessing: false,
       audioObjectUrl: null,
       locationFound: false,
       timerInterval: null,
@@ -84,6 +82,7 @@
       timedOut: false,
       audioRecording: false,
       audioError: null, // null | denied | unsupported | error
+      audioErrorDetail: "",
       mediaRecorder: null,
       recordingStream: null,
       recordingChunks: [],
@@ -1201,16 +1200,6 @@
     }
   }
 
-  function stopCameraStream() {
-    if (state.exercise.cameraStream) {
-      state.exercise.cameraStream.getTracks().forEach((t) => t.stop());
-      state.exercise.cameraStream = null;
-    }
-    if (state.exercise.cameraStatus === "live" || state.exercise.cameraStatus === "starting") {
-      state.exercise.cameraStatus = "idle";
-    }
-  }
-
   function stopSpeechRecognition() {
     if (state.exercise.speechRecognition) {
       try {
@@ -1272,7 +1261,6 @@
 
   function resetExerciseState() {
     stopExerciseTimer();
-    stopCameraStream();
     stopSpeechRecognition();
     stopAudioRecording(true);
     if (state.exercise.photoObjectUrl) {
@@ -1288,13 +1276,13 @@
     state.exercise.pointsAwarded = null;
     state.exercise.mcSelected = -1;
     state.exercise.wrongAttempts = 0;
-    state.exercise.cameraFacingMode = "user";
-    state.exercise.cameraStatus = "idle";
+    state.exercise.photoProcessing = false;
     state.exercise.locationFound = false;
     state.exercise.secondsRemaining = 0;
     state.exercise.timedOut = false;
     state.exercise.audioRecording = false;
     state.exercise.audioError = null;
+    state.exercise.audioErrorDetail = "";
     state.exercise.recordingChunks = [];
     state.exercise.recordingSeconds = 0;
     state.exercise.activeSoundSeconds = 0;
@@ -1335,7 +1323,6 @@
       renderTimerPill();
       if (state.exercise.secondsRemaining <= 0) {
         stopExerciseTimer();
-        stopCameraStream();
         stopSpeechRecognition();
         stopAudioRecording(true);
         state.exercise.timedOut = true;
@@ -1698,13 +1685,12 @@
     const cp = currentCheckpoint();
     if (!cp || !blob) return;
 
-    stopCameraStream();
     if (state.exercise.photoObjectUrl) {
       URL.revokeObjectURL(state.exercise.photoObjectUrl);
     }
     state.exercise.photoObjectUrl = URL.createObjectURL(blob);
     state.exercise.solved = true;
-    state.exercise.cameraStatus = "idle";
+    state.exercise.photoProcessing = false;
     stopExerciseTimer();
     lockPendingExercisePoints(cp);
     setExerciseFeedback("Foto vastgelegd!", "success");
@@ -1716,8 +1702,11 @@
     updateCompleteButtonState();
   }
 
-  async function processFallbackPhotoFile(file) {
+  async function processNativeCameraPhoto(file) {
     setExerciseFeedback("", "");
+    state.exercise.photoProcessing = true;
+    renderPictureChallengeUI();
+
     const tempUrl = URL.createObjectURL(file);
     try {
       const img = await new Promise((resolve, reject) => {
@@ -1734,6 +1723,7 @@
       );
       await acceptCapturedPhotoBlob(blob);
     } catch (err) {
+      state.exercise.photoProcessing = false;
       if (err && err.message === "DARK_FRAME") {
         setExerciseFeedback(
           "De foto is helemaal donker of afgedekt. Haal je vinger van de lens en maak een nieuwe foto.",
@@ -1742,94 +1732,9 @@
       } else {
         setExerciseFeedback("Foto verwerken mislukt. Probeer het opnieuw.", "error");
       }
+      renderPictureChallengeUI();
     } finally {
       URL.revokeObjectURL(tempUrl);
-    }
-  }
-
-  async function startLiveCamera() {
-    setExerciseFeedback("", "");
-    stopCameraStream();
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      state.exercise.cameraStatus = "unsupported";
-      renderPictureChallengeUI();
-      return;
-    }
-
-    state.exercise.cameraStatus = "starting";
-    renderPictureChallengeUI();
-
-    const preferredFacing = state.exercise.cameraFacingMode || "user";
-    let stream = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: preferredFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 960 },
-        },
-        audio: false,
-      });
-    } catch (err) {
-      const name = err && err.name ? err.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        state.exercise.cameraStatus = "denied";
-        renderPictureChallengeUI();
-        return;
-      }
-      // Retry with minimal constraint on single-camera / older devices
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      } catch (err2) {
-        const name2 = err2 && err2.name ? err2.name : "";
-        if (name2 === "NotAllowedError" || name2 === "PermissionDeniedError") {
-          state.exercise.cameraStatus = "denied";
-        } else {
-          state.exercise.cameraStatus = "unsupported";
-        }
-        renderPictureChallengeUI();
-        return;
-      }
-    }
-
-    // If modal was closed or timed out while waiting for permission, clean up immediately
-    if (els.modalExercise.classList.contains("hidden") || state.exercise.timedOut) {
-      stream.getTracks().forEach((t) => t.stop());
-      state.exercise.cameraStatus = "idle";
-      return;
-    }
-
-    state.exercise.cameraStream = stream;
-    state.exercise.cameraStatus = "live";
-    renderPictureChallengeUI();
-  }
-
-  async function captureLiveCameraFrame() {
-    const video = els.exerciseInteractive.querySelector(".camera-video");
-    if (!video || !video.videoWidth || !video.videoHeight) {
-      setExerciseFeedback("Camera is nog aan het opstarten. Probeer over een seconde opnieuw.", "error");
-      return;
-    }
-    setExerciseFeedback("", "");
-    try {
-      const isFront = (state.exercise.cameraFacingMode || "user") === "user";
-      const blob = await downscaleImageSourceToJpegBlob(
-        video,
-        video.videoWidth,
-        video.videoHeight,
-        isFront
-      );
-      await acceptCapturedPhotoBlob(blob);
-    } catch (err) {
-      if (err && err.message === "DARK_FRAME") {
-        setExerciseFeedback(
-          "Het beeld lijkt helemaal donker of afgedekt. Haal je vinger van de lens en maak de foto opnieuw.",
-          "error"
-        );
-      } else {
-        setExerciseFeedback("Foto maken mislukt. Probeer het nog eens.", "error");
-      }
     }
   }
 
@@ -1838,97 +1743,6 @@
     const box = document.createElement("div");
     box.className = "capture-box";
 
-    const status = state.exercise.cameraStatus;
-
-    // 1. Live camera viewfinder active
-    if (status === "live" && state.exercise.cameraStream) {
-      const viewport = document.createElement("div");
-      viewport.className = "camera-viewport";
-
-      const video = document.createElement("video");
-      video.className =
-        (state.exercise.cameraFacingMode || "user") === "user"
-          ? "camera-video mirrored"
-          : "camera-video";
-      video.setAttribute("playsinline", "");
-      video.setAttribute("autoplay", "");
-      video.muted = true;
-      video.srcObject = state.exercise.cameraStream;
-      video.play().catch(() => {});
-      viewport.appendChild(video);
-
-      const switchBtn = document.createElement("button");
-      switchBtn.type = "button";
-      switchBtn.className = "camera-switch-btn";
-      switchBtn.title = "Wissel tussen voor- en achtercamera";
-      switchBtn.setAttribute("aria-label", "Wissel camera");
-      switchBtn.textContent = "🔄";
-      switchBtn.addEventListener("click", () => {
-        state.exercise.cameraFacingMode =
-          state.exercise.cameraFacingMode === "user" ? "environment" : "user";
-        startLiveCamera();
-      });
-      viewport.appendChild(switchBtn);
-      box.appendChild(viewport);
-
-      const shutterBtn = document.createElement("button");
-      shutterBtn.type = "button";
-      shutterBtn.className = "btn btn-primary btn-block";
-      shutterBtn.textContent = "📸 Foto maken";
-      shutterBtn.addEventListener("click", captureLiveCameraFrame);
-      box.appendChild(shutterBtn);
-
-      if (state.exercise.photoObjectUrl) {
-        const cancelRetakeBtn = document.createElement("button");
-        cancelRetakeBtn.type = "button";
-        cancelRetakeBtn.className = "btn btn-ghost btn-sm";
-        cancelRetakeBtn.textContent = "Vorige foto behouden";
-        cancelRetakeBtn.addEventListener("click", () => {
-          stopCameraStream();
-          renderPictureChallengeUI();
-        });
-        box.appendChild(cancelRetakeBtn);
-      }
-
-      els.exerciseInteractive.appendChild(box);
-      els.exerciseInteractive.classList.remove("hidden");
-      return;
-    }
-
-    // 2. Camera starting spinner state
-    if (status === "starting") {
-      const loadingBtn = document.createElement("button");
-      loadingBtn.type = "button";
-      loadingBtn.className = "btn btn-primary btn-block";
-      loadingBtn.disabled = true;
-      loadingBtn.textContent = "📷 Camera openen…";
-      box.appendChild(loadingBtn);
-      els.exerciseInteractive.appendChild(box);
-      els.exerciseInteractive.classList.remove("hidden");
-      return;
-    }
-
-    // 3. Permission explicitly denied — NO file fallback (retry permission or skip)
-    if (status === "denied") {
-      const permBox = document.createElement("div");
-      permBox.className = "camera-permission-box";
-      permBox.innerHTML = `
-        <p><strong>Cameratoegang geweigerd</strong><br />Zonder camera kun je deze opdracht niet uitvoeren. Geef alsnog toestemming of sla de opdracht over.</p>
-        <p class="camera-permission-hint">Werkt de knop niet? Zet Camera dan aan via het instellingen-icoon in je adresbalk en vernieuw.</p>
-      `;
-      const retryBtn = document.createElement("button");
-      retryBtn.type = "button";
-      retryBtn.className = "btn btn-primary btn-block";
-      retryBtn.textContent = "📷 Toch toestemming geven";
-      retryBtn.addEventListener("click", startLiveCamera);
-      permBox.appendChild(retryBtn);
-      box.appendChild(permBox);
-      els.exerciseInteractive.appendChild(box);
-      els.exerciseInteractive.classList.remove("hidden");
-      return;
-    }
-
-    // 4. Preview of captured photo (if already taken / restored from IndexedDB)
     if (state.exercise.photoObjectUrl) {
       const img = document.createElement("img");
       img.src = state.exercise.photoObjectUrl;
@@ -1937,17 +1751,14 @@
       box.appendChild(img);
     }
 
-    // 5. Outdated device fallback (only when getUserMedia is genuinely unsupported/unavailable)
-    const hasLiveCameraSupport = Boolean(
-      navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === "function"
-    );
-    if (status === "unsupported" || !hasLiveCameraSupport) {
-      const legacyNote = document.createElement("p");
-      legacyNote.className = "audio-meter-status";
-      legacyNote.textContent =
-        "Live camera wordt niet ondersteund op dit toestel. Gebruik de apparaat-camera hieronder.";
-      box.appendChild(legacyNote);
-
+    if (state.exercise.photoProcessing) {
+      const busyBtn = document.createElement("button");
+      busyBtn.type = "button";
+      busyBtn.className = "btn btn-primary btn-block";
+      busyBtn.disabled = true;
+      busyBtn.textContent = "📷 Foto verwerken…";
+      box.appendChild(busyBtn);
+    } else {
       const label = document.createElement("label");
       label.className = "btn btn-primary btn-block";
       label.innerHTML = `<span>${
@@ -1962,20 +1773,11 @@
       input.addEventListener("change", (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        processFallbackPhotoFile(file);
+        processNativeCameraPhoto(file);
         e.target.value = "";
       });
       label.appendChild(input);
       box.appendChild(label);
-    } else {
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "btn btn-primary btn-block";
-      openBtn.textContent = state.exercise.photoObjectUrl
-        ? "📷 Nieuwe foto maken"
-        : "📷 Open camera";
-      openBtn.addEventListener("click", startLiveCamera);
-      box.appendChild(openBtn);
     }
 
     els.exerciseInteractive.appendChild(box);
@@ -2084,62 +1886,51 @@
   async function startMicrophoneRecording() {
     setExerciseFeedback("", "");
     state.exercise.audioError = null;
+    state.exercise.audioErrorDetail = "";
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       state.exercise.audioError = "unsupported";
+      state.exercise.audioErrorDetail = window.isSecureContext
+        ? "getUserMedia niet beschikbaar"
+        : "HTTPS vereist voor microfoon";
       renderAudioChallengeUI();
       return;
     }
 
-    // Create/resume AudioContext synchronously in the click handler (required on iOS Safari)
+    // Request microphone permission FIRST with the simplest universal constraint
+    let stream = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      const name = (err && err.name) || "Error";
+      const msg = (err && err.message) || "";
+      state.exercise.audioErrorDetail = msg ? `${name}: ${msg}` : name;
+      if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+        state.exercise.audioError = "denied";
+      } else {
+        state.exercise.audioError = "error";
+      }
+      renderAudioChallengeUI();
+      return;
+    }
+
+    // If modal closed or timed out while user was on permission prompt
+    if (els.modalExercise.classList.contains("hidden") || state.exercise.timedOut) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     let audioCtx = null;
     if (AudioCtx) {
       try {
         audioCtx = new AudioCtx();
         if (audioCtx.state === "suspended") {
-          audioCtx.resume().catch(() => {});
+          await audioCtx.resume();
         }
       } catch {
         audioCtx = null;
       }
-    }
-
-    let stream = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: true,
-        },
-      });
-    } catch (err) {
-      const name = err && err.name ? err.name : "";
-      if (name === "NotAllowedError" || name === "PermissionDeniedError") {
-        if (audioCtx) audioCtx.close().catch(() => {});
-        state.exercise.audioError = "denied";
-        renderAudioChallengeUI();
-        return;
-      }
-      // Retry with plain { audio: true } if constraints weren't supported
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      } catch (err2) {
-        if (audioCtx) audioCtx.close().catch(() => {});
-        const name2 = err2 && err2.name ? err2.name : "";
-        state.exercise.audioError =
-          name2 === "NotAllowedError" || name2 === "PermissionDeniedError" ? "denied" : "error";
-        renderAudioChallengeUI();
-        return;
-      }
-    }
-
-    // If modal closed or timed out while user was on permission prompt
-    if (els.modalExercise.classList.contains("hidden") || state.exercise.timedOut) {
-      stream.getTracks().forEach((t) => t.stop());
-      if (audioCtx) audioCtx.close().catch(() => {});
-      return;
     }
 
     state.exercise.recordingStream = stream;
@@ -2374,9 +2165,12 @@
 
         if (code === "not-allowed" || code === "service-not-allowed") {
           state.exercise.audioError = "denied";
+          state.exercise.audioErrorDetail = code;
           state.exercise.speechTypingOpen = true;
           setExerciseFeedback(
-            "Microfoontoegang geweigerd. Je kunt hieronder toch toestemming geven of het antwoord typen.",
+            code === "service-not-allowed"
+              ? "Spraakherkenning staat uit op dit toestel (controleer 'Dicteren' in je instellingen). Typ het antwoord hieronder."
+              : "Microfoontoegang geweigerd. Sta microfoon toe in je browserinstellingen of typ het antwoord hieronder.",
             "error"
           );
           renderAudioChallengeUI();
@@ -2584,22 +2378,26 @@
     if (state.exercise.audioError === "denied") {
       const permBox = document.createElement("div");
       permBox.className = "camera-permission-box";
+      const detailLine = state.exercise.audioErrorDetail
+        ? `<p class="camera-permission-hint">(${escapeHtml(state.exercise.audioErrorDetail)})</p>`
+        : "";
       permBox.innerHTML = `
-        <p><strong>Microfoontoegang geweigerd</strong><br />Geef alsnog toestemming voor je microfoon om deze opdracht op te nemen, of sla de opdracht over.</p>
-        <p class="camera-permission-hint">Werkt de knop niet? Zet Microfoon dan aan via het instellingen-icoon in je adresbalk.</p>
+        <p><strong>Microfoontoegang geblokkeerd</strong><br />De browser weigerde toegang zonder pop-up. Zet Microfoon aan via het instellingen-icoon in je adresbalk (of via Telefooninstellingen → Browser → Microfoon) en probeer opnieuw.</p>
+        ${detailLine}
       `;
       const retryBtn = document.createElement("button");
       retryBtn.type = "button";
       retryBtn.className = "btn btn-primary btn-block";
-      retryBtn.textContent = "🎙️ Toch toestemming geven";
+      retryBtn.textContent = "🎙️ Opnieuw proberen";
       retryBtn.addEventListener("click", startMicrophoneRecording);
       permBox.appendChild(retryBtn);
       box.appendChild(permBox);
     } else if (state.exercise.audioError === "unsupported" || state.exercise.audioError === "error") {
       const errNote = document.createElement("p");
       errNote.className = "audio-meter-status";
-      errNote.textContent =
-        "De microfoon kon niet worden geopend op dit toestel. Controleer of je in Safari of Chrome zit en probeer het nog eens.";
+      errNote.textContent = state.exercise.audioErrorDetail
+        ? `De microfoon kon niet worden geopend (${state.exercise.audioErrorDetail}). Controleer of je in Safari of Chrome zit en probeer het nog eens.`
+        : "De microfoon kon niet worden geopend op dit toestel. Controleer of je in Safari of Chrome zit en probeer het nog eens.";
       box.appendChild(errNote);
 
       const retryBtn = document.createElement("button");
@@ -2880,7 +2678,6 @@
   }
 
   function closeExerciseModal() {
-    stopCameraStream();
     stopSpeechRecognition();
     els.modalExercise.classList.add("hidden");
   }
