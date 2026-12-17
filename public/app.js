@@ -756,7 +756,8 @@
         els.targetTimerNotice.classList.add("hidden");
         if (target.exerciseType === "location" && !state.exercise.locationFound) {
           const spotDist = getDistanceToPhotoSpot(target);
-          const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
+          const baseDist = getCheckpointToTargetDistance(target);
+          const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10, baseDist);
           els.targetHint.textContent = temp
             ? `${temp.badge} — ${temp.hint}`
             : "Zoek de juiste plek in de buurt.";
@@ -796,7 +797,8 @@
           els.targetTimerNotice.classList.add("hidden");
           if (target.exerciseType === "location" && !state.exercise.locationFound) {
             const spotDist = getDistanceToPhotoSpot(target);
-            const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10);
+            const baseDist = getCheckpointToTargetDistance(target);
+            const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10, baseDist);
             els.targetHint.textContent = temp
               ? `${temp.badge} — ${temp.hint}`
               : "Zoek de juiste plek in de buurt.";
@@ -1373,7 +1375,20 @@
     );
   }
 
-  function getTemperatureScale(dist, targetRadius) {
+  function getCheckpointToTargetDistance(cp) {
+    if (
+      !cp ||
+      typeof cp.lat !== "number" ||
+      typeof cp.lng !== "number" ||
+      typeof cp.targetLocationLat !== "number" ||
+      typeof cp.targetLocationLng !== "number"
+    ) {
+      return null;
+    }
+    return haversineMeters(cp.lat, cp.lng, cp.targetLocationLat, cp.targetLocationLng);
+  }
+
+  function getTemperatureScale(dist, targetRadius, baseDist) {
     if (dist == null || Number.isNaN(dist)) return null;
     if (dist <= targetRadius) {
       return {
@@ -1382,31 +1397,47 @@
         hint: "Top! Tik op Voltooien voor het volgende GPS-punt.",
       };
     }
-    if (dist <= targetRadius + 15) {
+
+    const effectiveBase = Math.max(
+      baseDist != null && !Number.isNaN(baseDist) ? baseDist : 100,
+      targetRadius + 15
+    );
+    const span = Math.max(15, effectiveBase - targetRadius);
+    const ratio = (dist - targetRadius) / span;
+    const wrongWayBuffer = Math.min(25, Math.max(12, span * 0.18));
+
+    if (dist > effectiveBase + wrongWayBuffer) {
+      return {
+        cls: "temp-freezing",
+        badge: "IJskoud 🥶",
+        hint: "Je loopt de verkeerde kant op — draai om!",
+      };
+    }
+    if (ratio <= 0.22 || dist <= targetRadius + 10) {
       return {
         cls: "temp-hot",
         badge: "Heel warm 🔥",
         hint: "Bijna! Kijk goed om je heen.",
       };
     }
-    if (dist <= targetRadius + 40) {
+    if (ratio <= 0.55) {
       return {
         cls: "temp-warm",
         badge: "Warm ☀️",
-        hint: "Goed bezig, je bent al aardig dichtbij!",
+        hint: "Goed bezig, je komt steeds dichterbij!",
       };
     }
-    if (dist <= targetRadius + 90) {
+    if (ratio <= 0.90 || dist <= effectiveBase - 12) {
       return {
         cls: "temp-lukewarm",
         badge: "Lauw 🌤️",
-        hint: "Je komt in de buurt — blijf zoeken!",
+        hint: "Je gaat de goede kant op — blijf lopen!",
       };
     }
     return {
       cls: "temp-cold",
       badge: "Koud ❄️",
-      hint: "Je bent nog een eind weg van de juiste plek.",
+      hint: "Kijk goed naar de aanwijzing en kies een richting.",
     };
   }
 
@@ -1433,7 +1464,14 @@
     const radarDriftBtn = els.exerciseInteractive.querySelector(".radar-drift-btn");
 
     if (radarBox && radarDistEl && radarLabelEl && radarHintEl) {
-      radarBox.classList.remove("temp-cold", "temp-lukewarm", "temp-warm", "temp-hot", "found");
+      radarBox.classList.remove(
+        "temp-freezing",
+        "temp-cold",
+        "temp-lukewarm",
+        "temp-warm",
+        "temp-hot",
+        "found"
+      );
       if (state.exercise.locationFound) {
         radarBox.classList.add("found");
         radarLabelEl.classList.add("hidden");
@@ -1441,7 +1479,7 @@
         radarHintEl.classList.add("hidden");
         if (radarDriftBtn) radarDriftBtn.classList.add("hidden");
       } else {
-        const temp = getTemperatureScale(dist, targetRadius);
+        const temp = getTemperatureScale(dist, targetRadius, getCheckpointToTargetDistance(cp));
         radarLabelEl.classList.remove("hidden");
         radarLabelEl.textContent = "Warm / koud";
         radarHintEl.classList.remove("hidden");
@@ -1538,7 +1576,7 @@
       return;
     }
     const kind =
-      cp.exerciseType === "picture"
+      cp.exerciseType === "picture" || cp.exerciseType === "text"
         ? "image"
         : cp.exerciseType === "audio"
         ? "audio"

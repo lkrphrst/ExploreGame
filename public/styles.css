@@ -952,6 +952,11 @@ body {
   transition: background 0.25s ease, border-color 0.25s ease;
 }
 
+.location-radar-box.temp-freezing {
+  border-color: #60a5fa;
+  background: #dbeafe;
+}
+
 .location-radar-box.temp-cold {
   border-color: #93c5fd;
   background: #eff6ff;
@@ -992,6 +997,11 @@ body {
   font-size: 0.82rem;
   font-weight: 700;
   color: #475569;
+}
+
+.location-radar-box.temp-freezing .radar-label,
+.location-radar-box.temp-freezing .radar-distance {
+  color: #1e3a8a;
 }
 
 .location-radar-box.temp-cold .radar-label,

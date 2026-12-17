@@ -1,0 +1,111 @@
+{
+  "title": "Emmen Test",
+  "description": "Volg de kaart naar elk GPS-punt om de opdrachten te ontgrendelen.",
+  "completionMessage": "Goed gedaan! Je hebt alle punten van deze route voltooid.",
+  "published": false,
+  "checkpoints": [
+    {
+      "id": "cp-mxqb252g-5d4a",
+      "title": "Kruispunt Parallelweg",
+      "exercise": "Jullie route begint hier! Loop naar het volgende GPS punt voor de eerste opdracht .",
+      "exerciseType": "text",
+      "lat": 52.783598,
+      "lng": 6.901571,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxqb48l9-g3ep",
+      "title": "Angelssloërstraat",
+      "exercise": "Wat mag je niet doen op dit groene perceel?",
+      "exerciseType": "multiple_choice",
+      "lat": 52.782698,
+      "lng": 6.902525,
+      "radius": 25,
+      "timed": true,
+      "timeLimitSeconds": 90,
+      "mediaType": "none",
+      "mediaUrl": "",
+      "options": [
+        "Foto's maken",
+        "Je hond uitlaten",
+        "Feesten geven"
+      ],
+      "correctOptionIndex": 1
+    },
+    {
+      "id": "cp-mxqb7oim-r5e6",
+      "title": "Voetpad",
+      "exercise": "Zoek deze voordeur.",
+      "exerciseType": "location",
+      "lat": 52.782429,
+      "lng": 6.903861,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "image",
+      "mediaUrl": "/media/1797436404-3341d982147d.jpeg",
+      "targetLocationLat": 52.782909,
+      "targetLocationLng": 6.904829,
+      "targetLocationRadius": 10
+    },
+    {
+      "id": "cp-mxqb8ho7-1rlp",
+      "title": "Ridderstraat",
+      "exercise": "Maak een selfie met het Ridderstraat-bord.",
+      "exerciseType": "picture",
+      "lat": 52.783438,
+      "lng": 6.904556,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxqbaplo-qta8",
+      "title": "Speeltuin",
+      "exercise": "Verzin en zing een jingle over deze speeltuin.",
+      "exerciseType": "audio",
+      "lat": 52.783308,
+      "lng": 6.903274,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": "",
+      "audioValidationMode": "sound",
+      "minSoundSeconds": 3,
+      "acceptedKeywords": []
+    },
+    {
+      "id": "cp-mxqbbnda-p14o",
+      "title": "Melle",
+      "exercise": "Maak een selfie met Melle.",
+      "exerciseType": "picture",
+      "lat": 52.78379,
+      "lng": 6.902665,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    },
+    {
+      "id": "cp-mxqbdepx-zpyc",
+      "title": "AdEvents",
+      "exercise": "Einde van de route!",
+      "exerciseType": "text",
+      "lat": 52.783798,
+      "lng": 6.901678,
+      "radius": 25,
+      "timed": false,
+      "timeLimitSeconds": 60,
+      "mediaType": "none",
+      "mediaUrl": ""
+    }
+  ]
+}

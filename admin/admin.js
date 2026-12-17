@@ -1122,10 +1122,6 @@
 
   function renderMediaPanel(cp) {
     const type = cp.exerciseType || "text";
-    if (type === "text") {
-      els.cpMediaPanel.classList.add("hidden");
-      return;
-    }
 
     els.cpMediaPanel.classList.remove("hidden");
     els.cpMediaStatus.textContent = "";
@@ -1140,6 +1136,13 @@
       els.cpMediaUrlLabel.textContent = cp.mediaType === "audio" ? "Audio URL" : "Image URL";
       els.cpMediaUploadLabel.textContent = cp.mediaType === "audio" ? "Upload Audio" : "Upload Image";
       els.cpMediaFile.accept = cp.mediaType === "audio" ? "audio/*" : "image/*";
+    } else if (type === "text") {
+      els.cpMediaHeading.textContent = "Optional Image";
+      els.cpMediaTypeWrap.classList.add("hidden");
+      els.cpMediaInputWrap.classList.remove("hidden");
+      els.cpMediaUrlLabel.textContent = "Image URL (optional)";
+      els.cpMediaUploadLabel.textContent = "Upload Image";
+      els.cpMediaFile.accept = "image/*";
     } else if (type === "picture") {
       els.cpMediaHeading.textContent = "Optional Example Image";
       els.cpMediaTypeWrap.classList.add("hidden");
@@ -1163,7 +1166,7 @@
       const effectiveKind =
         type === "audio"
           ? "audio"
-          : type === "picture"
+          : type === "picture" || type === "text"
           ? "image"
           : cp.mediaType;
       els.cpMediaPreview.classList.remove("hidden");
@@ -1518,8 +1521,12 @@
     } else if (cp.exerciseType === "audio") {
       cp.mediaType = cp.mediaUrl ? "audio" : "none";
     } else if (cp.exerciseType === "text") {
-      cp.mediaType = "none";
-      cp.mediaUrl = "";
+      if (cp.mediaType === "audio") {
+        cp.mediaType = "none";
+        cp.mediaUrl = "";
+      } else {
+        cp.mediaType = cp.mediaUrl ? "image" : "none";
+      }
       cp.timed = false;
     }
     ensureCheckpointDefaults(cp);
@@ -1554,7 +1561,7 @@
       if (cp.exerciseType !== "multiple_choice" && cp.exerciseType !== "location") {
         cp.mediaType = "none";
       }
-    } else if (cp.exerciseType === "picture") {
+    } else if (cp.exerciseType === "picture" || cp.exerciseType === "text") {
       cp.mediaType = "image";
     } else if (cp.exerciseType === "audio") {
       cp.mediaType = "audio";
