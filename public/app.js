@@ -46,8 +46,13 @@
     teamName: "",
     currentIndex: 0,
     score: 0,
+    startedAt: null,
+    completedAt: null,
     started: false,
     completed: false,
+    completePhotos: [], // [{ blob, objectUrl, checkpointTitle, index }]
+    completeTheme: null,
+    routeCity: "",
     userPos: null, // { lat, lng, accuracy }
     watchId: null,
     heading: null, // Smoothed degrees clockwise from North (0..360)
@@ -179,9 +184,17 @@
     btnSkipCancel: document.getElementById("btn-skip-cancel"),
     btnSkipConfirm: document.getElementById("btn-skip-confirm"),
     screenComplete: document.getElementById("screen-complete"),
-    completeScoreText: document.getElementById("complete-score-text"),
+    completeTeamName: document.getElementById("complete-team-name"),
+    completeScoreNumber: document.getElementById("complete-score-number"),
+    completeRouteName: document.getElementById("complete-route-name"),
+    completeDurationSep: document.getElementById("complete-duration-sep"),
+    completeDurationText: document.getElementById("complete-duration-text"),
     completeMessage: document.getElementById("complete-message"),
-    completeList: document.getElementById("complete-list"),
+    completeCarouselWrap: document.getElementById("complete-carousel-wrap"),
+    completeCarouselTrack: document.getElementById("complete-carousel-track"),
+    completeCarouselDots: document.getElementById("complete-carousel-dots"),
+    btnShareCollage: document.getElementById("btn-share-collage"),
+    btnShareCollageLabel: document.getElementById("btn-share-collage-label"),
     btnPlayAgain: document.getElementById("btn-play-again"),
     btnChooseOtherRoute: document.getElementById("btn-choose-other-route"),
   };
@@ -242,7 +255,14 @@
   }
 
   function loadProgress(route) {
-    const empty = { currentIndex: 0, completed: false, score: 0, teamName: "" };
+    const empty = {
+      currentIndex: 0,
+      completed: false,
+      score: 0,
+      teamName: "",
+      startedAt: null,
+      completedAt: null,
+    };
     try {
       const raw = localStorage.getItem(storageKeyFor(route.id || state.routeId));
       if (!raw) return empty;
@@ -253,11 +273,15 @@
       const total = route.checkpoints.length;
       const score = Math.max(0, Number(parsed.score) || 0);
       const teamName = typeof parsed.teamName === "string" ? parsed.teamName.trim() : "";
+      const startedAt = Number.isFinite(Number(parsed.startedAt)) ? Number(parsed.startedAt) : null;
+      const completedAt = Number.isFinite(Number(parsed.completedAt))
+        ? Number(parsed.completedAt)
+        : null;
       if (parsed.completed) {
-        return { currentIndex: total, completed: true, score, teamName };
+        return { currentIndex: total, completed: true, score, teamName, startedAt, completedAt };
       }
       const idx = Math.max(0, Math.min(Number(parsed.currentIndex) || 0, total - 1));
-      return { currentIndex: idx, completed: false, score, teamName };
+      return { currentIndex: idx, completed: false, score, teamName, startedAt, completedAt };
     } catch {
       return empty;
     }
@@ -274,6 +298,8 @@
           completed: state.completed,
           score: state.score,
           teamName: state.teamName,
+          startedAt: state.startedAt,
+          completedAt: state.completedAt,
         })
       );
     } catch {
@@ -758,9 +784,7 @@
           const spotDist = getDistanceToPhotoSpot(target);
           const baseDist = getCheckpointToTargetDistance(target);
           const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10, baseDist);
-          els.targetHint.textContent = temp
-            ? `${temp.badge} — ${temp.hint}`
-            : "Zoek de juiste plek in de buurt.";
+          els.targetHint.textContent = temp ? temp.badge : "Zoeken…";
         } else {
           els.targetHint.textContent = "Je opdracht staat open.";
         }
@@ -799,9 +823,7 @@
             const spotDist = getDistanceToPhotoSpot(target);
             const baseDist = getCheckpointToTargetDistance(target);
             const temp = getTemperatureScale(spotDist, target.targetLocationRadius || 10, baseDist);
-            els.targetHint.textContent = temp
-              ? `${temp.badge} — ${temp.hint}`
-              : "Zoek de juiste plek in de buurt.";
+            els.targetHint.textContent = temp ? temp.badge : "Zoeken…";
           } else {
             els.targetHint.textContent = "Je opdracht staat open.";
           }
@@ -1161,6 +1183,42 @@
     });
   }
 
+  async function loadAllRoutePhotosFromDb(routeId) {
+    const db = await openMediaDb();
+    if (!db) return [];
+    const rid = routeId || "default";
+    return new Promise((resolve) => {
+      const items = [];
+      try {
+        const tx = db.transaction(MEDIA_DB_STORE, "readonly");
+        const store = tx.objectStore(MEDIA_DB_STORE);
+        const index = store.index("routeId");
+        const req = index.openCursor(IDBKeyRange.only(rid));
+        req.onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor) {
+            if (cursor.value && cursor.value.blob) {
+              items.push(cursor.value);
+            }
+            cursor.continue();
+          }
+        };
+        tx.oncomplete = () => {
+          db.close();
+          items.sort((a, b) => (a.index ?? 0) - (b.index ?? 0) || (a.timestamp ?? 0) - (b.timestamp ?? 0));
+          resolve(items);
+        };
+        tx.onerror = () => {
+          db.close();
+          resolve([]);
+        };
+      } catch {
+        db.close();
+        resolve([]);
+      }
+    });
+  }
+
   async function clearRoutePhotosFromDb(routeId) {
     const db = await openMediaDb();
     if (!db) return;
@@ -1394,7 +1452,6 @@
       return {
         cls: "found",
         badge: "Gevonden! 🎯",
-        hint: "Top! Tik op Voltooien voor het volgende GPS-punt.",
       };
     }
 
@@ -1410,34 +1467,29 @@
       return {
         cls: "temp-freezing",
         badge: "IJskoud 🥶",
-        hint: "Je loopt de verkeerde kant op — draai om!",
       };
     }
-    if (ratio <= 0.22 || dist <= targetRadius + 10) {
+    if (ratio <= 0.15 || dist <= targetRadius + 5) {
       return {
         cls: "temp-hot",
         badge: "Heel warm 🔥",
-        hint: "Bijna! Kijk goed om je heen.",
       };
     }
     if (ratio <= 0.55) {
       return {
         cls: "temp-warm",
         badge: "Warm ☀️",
-        hint: "Goed bezig, je komt steeds dichterbij!",
       };
     }
     if (ratio <= 0.90 || dist <= effectiveBase - 12) {
       return {
         cls: "temp-lukewarm",
         badge: "Lauw 🌤️",
-        hint: "Je gaat de goede kant op — blijf lopen!",
       };
     }
     return {
       cls: "temp-cold",
       badge: "Koud ❄️",
-      hint: "Kijk goed naar de aanwijzing en kies een richting.",
     };
   }
 
@@ -1460,10 +1512,9 @@
     const radarBox = els.exerciseInteractive.querySelector(".location-radar-box");
     const radarDistEl = els.exerciseInteractive.querySelector(".radar-distance");
     const radarLabelEl = els.exerciseInteractive.querySelector(".radar-label");
-    const radarHintEl = els.exerciseInteractive.querySelector(".radar-hint");
     const radarDriftBtn = els.exerciseInteractive.querySelector(".radar-drift-btn");
 
-    if (radarBox && radarDistEl && radarLabelEl && radarHintEl) {
+    if (radarBox && radarDistEl && radarLabelEl) {
       radarBox.classList.remove(
         "temp-freezing",
         "temp-cold",
@@ -1476,20 +1527,16 @@
         radarBox.classList.add("found");
         radarLabelEl.classList.add("hidden");
         radarDistEl.textContent = "Gevonden! 🎯";
-        radarHintEl.classList.add("hidden");
         if (radarDriftBtn) radarDriftBtn.classList.add("hidden");
       } else {
         const temp = getTemperatureScale(dist, targetRadius, getCheckpointToTargetDistance(cp));
         radarLabelEl.classList.remove("hidden");
         radarLabelEl.textContent = "Warm / koud";
-        radarHintEl.classList.remove("hidden");
         if (temp) {
           radarBox.classList.add(temp.cls);
           radarDistEl.textContent = temp.badge;
-          radarHintEl.textContent = temp.hint;
         } else {
           radarDistEl.textContent = "Zoeken…";
-          radarHintEl.textContent = "Loop rond om de juiste plek te vinden.";
         }
         if (radarDriftBtn) {
           radarDriftBtn.classList.toggle("hidden", !state.locationDriftUnlocked);
@@ -2512,7 +2559,6 @@
           <span class="radar-label">Warm / koud</span>
           <span class="radar-distance">Zoeken…</span>
         </div>
-        <p class="radar-hint">Loop rond om de juiste plek te vinden.</p>
         <button type="button" class="radar-drift-btn ${
           state.locationDriftUnlocked && !state.exercise.locationFound ? "" : "hidden"
         }">GPS blijft hangen? Ik sta op de plek</button>
@@ -2564,6 +2610,10 @@
 
   function enterActiveNavigation() {
     state.started = true;
+    if (!state.startedAt) {
+      state.startedAt = Date.now();
+      saveProgress();
+    }
     els.screenStart.classList.add("hidden");
     els.screenComplete.classList.add("hidden");
     els.hudTop.classList.remove("hidden");
@@ -2741,6 +2791,7 @@
     if (state.currentIndex + 1 >= total) {
       state.currentIndex = total;
       state.completed = true;
+      state.completedAt = Date.now();
       resetDriftTimers();
       saveProgress();
       enqueueProgressSync({
@@ -2768,31 +2819,609 @@
     showToast(`Volgend GPS-punt ontgrendeld! (${state.currentIndex + 1} van ${total})`);
   }
 
-  function showCompleteScreen() {
+  // --- Completion Screen, Polaroid Carousel & 9:16 Stories Share Collage (Step 1.5) ---
+
+  const COLLAGE_THEMES = [
+    {
+      top: "#f43f5e",
+      bottom: "#9f1239",
+      glowA: "rgba(253, 186, 116, 0.36)",
+      glowB: "rgba(136, 19, 55, 0.45)",
+      accent: "#be123c",
+    },
+    {
+      top: "#f59e0b",
+      bottom: "#c2410c",
+      glowA: "rgba(254, 240, 138, 0.36)",
+      glowB: "rgba(154, 52, 18, 0.42)",
+      accent: "#c2410c",
+    },
+    {
+      top: "#4f46e5",
+      bottom: "#6d28d9",
+      glowA: "rgba(125, 211, 252, 0.34)",
+      glowB: "rgba(76, 29, 149, 0.45)",
+      accent: "#4f46e5",
+    },
+    {
+      top: "#10b981",
+      bottom: "#0f766e",
+      glowA: "rgba(167, 243, 208, 0.34)",
+      glowB: "rgba(17, 94, 89, 0.44)",
+      accent: "#0f766e",
+    },
+    {
+      top: "#0ea5e9",
+      bottom: "#1d4ed8",
+      glowA: "rgba(186, 230, 253, 0.36)",
+      glowB: "rgba(30, 58, 138, 0.44)",
+      accent: "#1d4ed8",
+    },
+  ];
+
+  async function resolveRouteCityName() {
+    if (state.routeCity) return state.routeCity;
+    const cps = (state.route && state.route.checkpoints) || [];
+    if (!cps.length || navigator.onLine === false) return "";
+    const first = cps[0];
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(
+        first.lat
+      )}&lon=${encodeURIComponent(first.lng)}&zoom=10&addressdetails=1`;
+      const res = await fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) return "";
+      const data = await res.json();
+      const addr = (data && data.address) || {};
+      const city =
+        addr.city || addr.town || addr.village || addr.municipality || addr.hamlet || "";
+      state.routeCity = String(city).trim();
+      return state.routeCity;
+    } catch {
+      return "";
+    }
+  }
+
+  // Web Mercator helpers for subtle route map background overlay on the 9:16 share canvas
+  function latLngToWorldPixel(lat, lng, zoom) {
+    const scale = 256 * Math.pow(2, zoom);
+    const x = ((lng + 180) / 360) * scale;
+    const sinLat = Math.sin((lat * Math.PI) / 180);
+    const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
+    return { x, y };
+  }
+
+  function loadCorsTileImage(url, timeoutMs = 2600) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (img) => {
+        if (settled) return;
+        settled = true;
+        resolve(img);
+      };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        clearTimeout(timer);
+        done(img);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        done(null);
+      };
+      img.src = url;
+    });
+  }
+
+  async function drawSubtleRouteMapOverlay(ctx, W, H) {
+    const cps = (state.route && state.route.checkpoints) || [];
+    if (!cps.length || navigator.onLine === false) return;
+
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    cps.forEach((cp) => {
+      if (typeof cp.lat === "number" && typeof cp.lng === "number") {
+        if (cp.lat < minLat) minLat = cp.lat;
+        if (cp.lat > maxLat) maxLat = cp.lat;
+        if (cp.lng < minLng) minLng = cp.lng;
+        if (cp.lng > maxLng) maxLng = cp.lng;
+      }
+    });
+    if (!Number.isFinite(minLat)) return;
+
+    const centerLat = (minLat + maxLat) / 2;
+    const centerLng = (minLng + maxLng) / 2;
+
+    // Choose zoom so route fits nicely with breathing room across the 1080×1920 background
+    let zoom = 15;
+    for (let z = 16; z >= 12; z--) {
+      const p1 = latLngToWorldPixel(maxLat, minLng, z);
+      const p2 = latLngToWorldPixel(minLat, maxLng, z);
+      if (Math.abs(p2.x - p1.x) <= W * 0.72 && Math.abs(p2.y - p1.y) <= H * 0.62) {
+        zoom = z;
+        break;
+      }
+    }
+
+    // Scale tile display up slightly so streets are crisp and readable at 1080×1920
+    const tileRenderSize = 320;
+    const tileScale = tileRenderSize / 256;
+    const centerPx = latLngToWorldPixel(centerLat, centerLng, zoom);
+    const originWorldX = centerPx.x - W / (2 * tileScale);
+    const originWorldY = centerPx.y - H / (2 * tileScale);
+
+    const minTileX = Math.floor(originWorldX / 256);
+    const maxTileX = Math.floor((originWorldX + W / tileScale) / 256);
+    const minTileY = Math.floor(originWorldY / 256);
+    const maxTileY = Math.floor((originWorldY + H / tileScale) / 256);
+
+    const tileTemplate =
+      (state.mapConfig && state.mapConfig.tileUrl) ||
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+    const maxTiles = Math.pow(2, zoom);
+    const subdomains = ["a", "b", "c"];
+
+    const jobs = [];
+    for (let tx = minTileX; tx <= maxTileX; tx++) {
+      for (let ty = minTileY; ty <= maxTileY; ty++) {
+        if (ty < 0 || ty >= maxTiles) continue;
+        const wrappedX = ((tx % maxTiles) + maxTiles) % maxTiles;
+        const sub = subdomains[Math.abs(tx + ty) % subdomains.length];
+        const url = tileTemplate
+          .replace("{s}", sub)
+          .replace("{z}", String(zoom))
+          .replace("{x}", String(wrappedX))
+          .replace("{y}", String(ty));
+        const dx = (tx * 256 - originWorldX) * tileScale;
+        const dy = (ty * 256 - originWorldY) * tileScale;
+        jobs.push(loadCorsTileImage(url).then((img) => ({ img, dx, dy })));
+      }
+    }
+
+    const tiles = await Promise.all(jobs);
+    const validTiles = tiles.filter((t) => t.img);
+    if (!validTiles.length) return;
+
+    const mapCanvas = document.createElement("canvas");
+    mapCanvas.width = W;
+    mapCanvas.height = H;
+    const mctx = mapCanvas.getContext("2d");
+
+    validTiles.forEach(({ img, dx, dy }) => {
+      mctx.drawImage(img, dx, dy, tileRenderSize + 1, tileRenderSize + 1);
+    });
+
+    // Subtle map texture blended into the colorful background
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.globalCompositeOperation = "soft-light";
+    ctx.drawImage(mapCanvas, 0, 0);
+    ctx.globalAlpha = 0.10;
+    ctx.globalCompositeOperation = "luminosity";
+    ctx.drawImage(mapCanvas, 0, 0);
+    ctx.restore();
+  }
+
+  function revokeCompletePhotoUrls() {
+    if (Array.isArray(state.completePhotos)) {
+      state.completePhotos.forEach((item) => {
+        if (item && item.objectUrl) {
+          URL.revokeObjectURL(item.objectUrl);
+        }
+      });
+    }
+    state.completePhotos = [];
+  }
+
+  function formatPlayDuration(startedAt, completedAt) {
+    if (!startedAt || !completedAt || completedAt <= startedAt) return "";
+    const totalMins = Math.max(1, Math.round((completedAt - startedAt) / 60000));
+    if (totalMins < 60) return `${totalMins} min`;
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    return m === 0 ? `${h} uur` : `${h}u ${m}m`;
+  }
+
+  function renderCompleteCarousel(photos) {
+    els.completeCarouselTrack.innerHTML = "";
+    els.completeCarouselDots.innerHTML = "";
+
+    if (!photos || photos.length === 0) {
+      els.completeCarouselWrap.classList.add("hidden");
+      return;
+    }
+
+    els.completeCarouselTrack.classList.toggle("single-photo", photos.length === 1);
+
+    photos.forEach((item, idx) => {
+      const slide = document.createElement("div");
+      slide.className = "polaroid-slide";
+      const frame = document.createElement("div");
+      frame.className = "polaroid-photo-frame";
+      const img = document.createElement("img");
+      img.src = item.objectUrl;
+      img.alt = item.checkpointTitle ? `Foto bij ${item.checkpointTitle}` : `Teamfoto ${idx + 1}`;
+      img.loading = "eager";
+      frame.appendChild(img);
+      slide.appendChild(frame);
+      els.completeCarouselTrack.appendChild(slide);
+
+      if (photos.length > 1) {
+        const dot = document.createElement("span");
+        dot.className = idx === 0 ? "carousel-dot active" : "carousel-dot";
+        els.completeCarouselDots.appendChild(dot);
+      }
+    });
+
+    els.completeCarouselDots.classList.toggle("hidden", photos.length <= 1);
+    els.completeCarouselWrap.classList.remove("hidden");
+    els.completeCarouselTrack.scrollLeft = 0;
+  }
+
+  function syncCarouselActiveDot() {
+    const dots = els.completeCarouselDots.querySelectorAll(".carousel-dot");
+    if (!dots.length) return;
+    const slides = els.completeCarouselTrack.querySelectorAll(".polaroid-slide");
+    if (!slides.length) return;
+    const trackCenter =
+      els.completeCarouselTrack.scrollLeft + els.completeCarouselTrack.clientWidth / 2;
+    let closestIdx = 0;
+    let closestDist = Infinity;
+    slides.forEach((slide, idx) => {
+      const slideCenter = slide.offsetLeft + slide.offsetWidth / 2;
+      const dist = Math.abs(slideCenter - trackCenter);
+      if (dist < closestDist) {
+        closestDist = dist;
+        closestIdx = idx;
+      }
+    });
+    dots.forEach((dot, idx) => {
+      dot.classList.toggle("active", idx === closestIdx);
+    });
+  }
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+  }
+
+  function loadImageElement(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Afbeelding laden mislukt"));
+      img.src = src;
+    });
+  }
+
+  function getPolaroidLayoutSlots(count) {
+    if (count === 1) {
+      return [{ cx: 540, cy: 1030, w: 780, h: 860, angle: -1.8 }];
+    }
+    if (count === 2) {
+      return [
+        { cx: 470, cy: 765, w: 580, h: 560, angle: -3.0 },
+        { cx: 610, cy: 1325, w: 580, h: 560, angle: 2.8 },
+      ];
+    }
+    if (count === 3) {
+      return [
+        { cx: 540, cy: 745, w: 620, h: 530, angle: -1.8 },
+        { cx: 305, cy: 1320, w: 455, h: 490, angle: -3.0 },
+        { cx: 775, cy: 1335, w: 455, h: 490, angle: 2.8 },
+      ];
+    }
+    if (count === 4) {
+      return [
+        { cx: 305, cy: 765, w: 455, h: 505, angle: -2.6 },
+        { cx: 775, cy: 780, w: 455, h: 505, angle: 2.4 },
+        { cx: 305, cy: 1325, w: 455, h: 505, angle: 2.2 },
+        { cx: 775, cy: 1315, w: 455, h: 505, angle: -2.5 },
+      ];
+    }
+    if (count === 5) {
+      return [
+        { cx: 310, cy: 775, w: 445, h: 485, angle: -2.6 },
+        { cx: 770, cy: 785, w: 445, h: 485, angle: 2.4 },
+        { cx: 210, cy: 1315, w: 315, h: 390, angle: -2.8 },
+        { cx: 540, cy: 1335, w: 315, h: 390, angle: 1.2 },
+        { cx: 870, cy: 1315, w: 315, h: 390, angle: 2.8 },
+      ];
+    }
+    // 6 photos (2 columns × 3 rows)
+    return [
+      { cx: 310, cy: 655, w: 430, h: 365, angle: -2.2 },
+      { cx: 770, cy: 665, w: 430, h: 365, angle: 2.0 },
+      { cx: 310, cy: 1045, w: 430, h: 365, angle: 1.8 },
+      { cx: 770, cy: 1040, w: 430, h: 365, angle: -2.2 },
+      { cx: 310, cy: 1435, w: 430, h: 365, angle: -2.0 },
+      { cx: 770, cy: 1430, w: 430, h: 365, angle: 2.2 },
+    ];
+  }
+
+  function drawPolaroidFrame(ctx, img, slot) {
+    const { cx, cy, w, h, angle } = slot;
+    const pad = Math.round(w * 0.055);
+    const bottomPad = Math.round(w * 0.175);
+    const photoX = -w / 2 + pad;
+    const photoY = -h / 2 + pad;
+    const photoW = w - pad * 2;
+    const photoH = h - pad - bottomPad;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((angle * Math.PI) / 180);
+
+    // Polaroid paper card + soft drop shadow
+    ctx.shadowColor = "rgba(15, 23, 42, 0.30)";
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 16;
+    drawRoundedRectPath(ctx, -w / 2, -h / 2, w, h, 14);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    // Reset shadow before drawing cropped image
+    ctx.shadowColor = "transparent";
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+
+    // Cover-crop photo cleanly inside Polaroid opening
+    ctx.save();
+    drawRoundedRectPath(ctx, photoX, photoY, photoW, photoH, 6);
+    ctx.clip();
+    const imgW = img.naturalWidth || img.width || 1;
+    const imgH = img.naturalHeight || img.height || 1;
+    const scale = Math.max(photoW / imgW, photoH / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const dx = photoX + (photoW - drawW) / 2;
+    const dy = photoY + (photoH - drawH) / 2;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.restore();
+
+    // Crisp subtle inner hairline around photo opening
+    drawRoundedRectPath(ctx, photoX, photoY, photoW, photoH, 6);
+    ctx.strokeStyle = "rgba(15, 23, 42, 0.08)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function fitCenteredText(ctx, text, x, y, maxWidth, startSize, minSize, weight = 800) {
+    let size = startSize;
+    while (size > minSize) {
+      ctx.font = `${weight} ${size}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      if (ctx.measureText(text).width <= maxWidth) break;
+      size -= 2;
+    }
+    ctx.font = `${weight} ${size}px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+    ctx.fillText(text, x, y, maxWidth);
+  }
+
+  async function buildStoryCollageBlob() {
+    const W = 1080;
+    const H = 1920;
+    const canvas = document.createElement("canvas");
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext("2d");
+
+    const theme = COLLAGE_THEMES[Math.floor(Math.random() * COLLAGE_THEMES.length)];
+
+    // 1. Vibrant colorful gradient background + soft radial glow accents
+    const bgGrad = ctx.createLinearGradient(0, 0, W * 0.45, H);
+    bgGrad.addColorStop(0, theme.top);
+    bgGrad.addColorStop(1, theme.bottom);
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // 1b. Subtle map overlay of the area where the route was played
+    await drawSubtleRouteMapOverlay(ctx, W, H);
+
+    const glowA = ctx.createRadialGradient(W * 0.85, H * 0.14, 20, W * 0.85, H * 0.14, 620);
+    glowA.addColorStop(0, theme.glowA);
+    glowA.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glowA;
+    ctx.fillRect(0, 0, W, H);
+
+    const glowB = ctx.createRadialGradient(W * 0.12, H * 0.86, 20, W * 0.12, H * 0.86, 660);
+    glowB.addColorStop(0, theme.glowB);
+    glowB.addColorStop(1, "rgba(15, 23, 42, 0)");
+    ctx.fillStyle = glowB;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    // 2. Top Wordmark
+    ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+    ctx.font = '700 28px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillText("GPS GAME", W / 2, 102);
+
+    // 3. Hierarchy #1: Team Name + Score (prominent at top)
+    const teamLabel = (state.teamName || "Ons Team").trim();
+    ctx.fillStyle = "#ffffff";
+    fitCenteredText(ctx, teamLabel, W / 2, 192, 940, 92, 48, 800);
+
+    const scoreText = `${state.score.toLocaleString("nl-NL")} punten`;
+    ctx.font = '800 54px "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    const pillW = Math.min(820, Math.max(380, ctx.measureText(scoreText).width + 112));
+    const pillH = 104;
+    const pillX = (W - pillW) / 2;
+    const pillY = 268;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(15, 23, 42, 0.22)";
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 10;
+    drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, 999);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = theme.accent;
+    fitCenteredText(ctx, scoreText, W / 2, pillY + pillH / 2 + 2, pillW - 60, 54, 34, 800);
+
+    // 4. Hierarchy #2: Polaroid Photos (supports 1, 2, 3, 4, 5, or 6 photos)
+    const rawPhotos = (state.completePhotos || []).slice(0, 6);
+    const loadedImgs = [];
+    for (let i = 0; i < rawPhotos.length; i++) {
+      try {
+        const img = await loadImageElement(rawPhotos[i].objectUrl);
+        loadedImgs.push(img);
+      } catch {
+        // Skip broken photo
+      }
+    }
+
+    if (loadedImgs.length > 0) {
+      const slots = getPolaroidLayoutSlots(loadedImgs.length);
+      loadedImgs.forEach((img, idx) => {
+        if (slots[idx]) {
+          drawPolaroidFrame(ctx, img, slots[idx]);
+        }
+      });
+    } else {
+      // Clean fallback card if route had 0 photos
+      ctx.save();
+      drawRoundedRectPath(ctx, 140, 640, 800, 640, 36);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = '800 130px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText("🏆", W / 2, 875);
+      fitCenteredText(ctx, "Route voltooid!", W / 2, 1065, 700, 64, 38, 800);
+      const durationStr = formatPlayDuration(state.startedAt, state.completedAt);
+      if (durationStr) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+        fitCenteredText(ctx, `Speeltijd: ${durationStr}`, W / 2, 1155, 700, 36, 26, 600);
+      }
+      ctx.restore();
+    }
+
+    // 5. Hierarchy #3: Route Name (bottom) + speeltijd - GPS Game - stad
+    const routeName = (state.route && state.route.title) || "GPS Ontdekkingstocht";
+    ctx.fillStyle = "#ffffff";
+    fitCenteredText(ctx, routeName, W / 2, 1736, 940, 54, 32, 800);
+
+    const playDur = formatPlayDuration(state.startedAt, state.completedAt);
+    const city = state.routeCity || (await resolveRouteCityName());
+    const footerParts = [];
+    if (playDur) footerParts.push(playDur);
+    footerParts.push("GPS Game");
+    if (city) footerParts.push(city);
+    const footerLine = footerParts.join("  ·  ");
+    ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+    fitCenteredText(ctx, footerLine, W / 2, 1812, 920, 28, 20, 600);
+
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => {
+          if (blob) resolve(blob);
+          else reject(new Error("Collage kon niet worden gemaakt."));
+        },
+        "image/jpeg",
+        0.92
+      );
+    });
+  }
+
+  function downloadBlobAsFile(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  async function handleShareCollageClick() {
+    if (els.btnShareCollage.disabled) return;
+    const origLabel = els.btnShareCollageLabel.textContent;
+    els.btnShareCollage.disabled = true;
+    els.btnShareCollageLabel.textContent = "Afbeelding maken…";
+
+    try {
+      const blob = await buildStoryCollageBlob();
+      const safeName = (state.teamName || "gps-game")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      const filename = `${safeName || "gps-game"}-resultaat.jpg`;
+      const file = new File([blob], filename, { type: "image/jpeg" });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+        } catch (err) {
+          // Ignore AbortError when user dismisses the native share sheet
+          if (err && err.name !== "AbortError") {
+            downloadBlobAsFile(blob, filename);
+            showToast("Afbeelding opgeslagen!");
+          }
+        }
+      } else {
+        downloadBlobAsFile(blob, filename);
+        showToast("Afbeelding opgeslagen!");
+      }
+    } catch {
+      showToast("Delen mislukt. Probeer het opnieuw.");
+    } finally {
+      els.btnShareCollage.disabled = false;
+      els.btnShareCollageLabel.textContent = origLabel;
+    }
+  }
+
+  async function showCompleteScreen() {
     stopGpsTracking();
     stopCompassTracking();
     stopDriftMonitor();
     resetDriftTimers();
     resetExerciseState();
+    revokeCompletePhotoUrls();
+
     els.hudTop.classList.add("hidden");
     els.hudBottom.classList.add("hidden");
     els.mapControls.classList.add("hidden");
     els.demoBar.classList.add("hidden");
     hideGpsError();
 
-    els.completeScoreText.textContent = state.teamName
-      ? `${state.teamName} · ${state.score} punten`
-      : `Eindscore: ${state.score} punten`;
-    els.completeMessage.textContent =
-      state.route.completionMessage ||
-      "Goed gedaan! Je hebt alle punten bezocht en de route afgerond.";
-    els.completeList.innerHTML = "";
+    els.completeTeamName.textContent = state.teamName || "Route voltooid!";
+    els.completeScoreNumber.textContent = state.score.toLocaleString("nl-NL");
+    els.completeRouteName.textContent = (state.route && state.route.title) || "";
 
-    state.route.checkpoints.forEach((cp) => {
-      const li = document.createElement("li");
-      li.innerHTML = `<span class="check-dot">&#10003;</span><span>${escapeHtml(cp.title)}</span>`;
-      els.completeList.appendChild(li);
-    });
+    const durationStr = formatPlayDuration(state.startedAt, state.completedAt);
+    els.completeDurationSep.classList.toggle("hidden", !durationStr);
+    els.completeDurationText.classList.toggle("hidden", !durationStr);
+    els.completeDurationText.textContent = durationStr;
+
+    const msg = (state.route && state.route.completionMessage) || "";
+    els.completeMessage.textContent = msg;
+    els.completeMessage.classList.toggle("hidden", !msg);
+
+    els.completeCarouselWrap.classList.add("hidden");
+    state.routeCity = "";
+    resolveRouteCityName();
 
     els.btnPlayAgain.classList.toggle("hidden", !isDemoMode);
     els.btnChooseOtherRoute.classList.toggle(
@@ -2800,6 +3429,18 @@
       !isDemoMode || Boolean(pinnedRouteId) || state.availableRoutes.length <= 1
     );
     els.screenComplete.classList.remove("hidden");
+
+    const rid = (state.route && state.route.id) || state.routeId || "default";
+    const stored = await loadAllRoutePhotosFromDb(rid);
+    if (els.screenComplete.classList.contains("hidden")) return;
+
+    state.completePhotos = stored.map((rec) => ({
+      blob: rec.blob,
+      objectUrl: URL.createObjectURL(rec.blob),
+      checkpointTitle: rec.checkpointTitle || "",
+      index: rec.index ?? 0,
+    }));
+    renderCompleteCarousel(state.completePhotos);
   }
 
   function returnToStartScreen() {
@@ -2808,6 +3449,7 @@
     stopDriftMonitor();
     resetDriftTimers();
     resetExerciseState();
+    revokeCompletePhotoUrls();
     state.started = false;
     state.completed = false;
     state.userPos = null;
@@ -2836,9 +3478,12 @@
     const rid = (state.route && state.route.id) || state.routeId || "default";
     clearProgress();
     clearRoutePhotosFromDb(rid);
+    revokeCompletePhotoUrls();
     resetExerciseState();
     state.currentIndex = 0;
     state.score = 0;
+    state.startedAt = Date.now();
+    state.completedAt = null;
     state.completed = false;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
@@ -3144,6 +3789,8 @@
     state.completed = saved.completed;
     state.score = saved.score;
     state.teamName = saved.teamName || "";
+    state.startedAt = saved.startedAt || null;
+    state.completedAt = saved.completedAt || null;
     els.teamNameInput.value = state.teamName;
     state.arrivedForIndex = null;
     state.autoOpenedForIndex = null;
@@ -3350,6 +3997,14 @@
   els.btnChooseOtherRoute.addEventListener("click", () => {
     returnToStartScreen();
   });
+
+  if (els.btnShareCollage) {
+    els.btnShareCollage.addEventListener("click", handleShareCollageClick);
+  }
+
+  if (els.completeCarouselTrack) {
+    els.completeCarouselTrack.addEventListener("scroll", syncCarouselActiveDot, { passive: true });
+  }
 
   els.btnDemoArrive.addEventListener("click", () => {
     const target = currentCheckpoint();

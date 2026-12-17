@@ -1,7 +1,7 @@
 {
   "title": "De Boom Des Levens",
   "description": "Een kerstwandeling door Tiel-Passewaaij vol kerstvragen, verlichte huizen, water, Romeinse geschiedenis en levensbomen!",
-  "completionMessage": "Tijd om warm naar binnen te gaan en aan tafel te schuiven. \n\nFijne kerst!",
+  "completionMessage": "Tijd om warm naar binnen te gaan en jullie scores/foto's te samen te delen! Fijne kerst!",
   "published": false,
   "checkpoints": [
     {
@@ -40,7 +40,7 @@
     {
       "id": "cp-mxqd2i5d-lq6r",
       "title": "Batavenstraat",
-      "exercise": "Wist je dat je nu letterlijk bovenop een 2000 jaar oud dorp loopt? Precies in de tijd van keizer Augustus en het kerstverhaal woonden hier Bataven langs de Romeinse grens (de Limes). Archeologen vonden hier complete boerderijen, Romeinse munten en een graanschuur. \n\nKijk even naar de stratennamen terwijl je verder loopt.",
+      "exercise": "Wist je dat je nu letterlijk bovenop een 2000 jaar oud dorp loopt? Precies in de tijd van keizer Augustus en het kerstverhaal woonden hier Bataven langs de Romeinse grens (de Limes). Archeologen vonden hier complete boerderijen, Romeinse munten en een graanschuur. \n\nKijk even naar de straatnamen terwijl je verder loopt.",
       "exerciseType": "text",
       "lat": 51.868535,
       "lng": 5.400349,
@@ -127,7 +127,7 @@
       "mediaType": "none",
       "mediaUrl": "",
       "options": [
-        "Kaarsen",
+        "Noten",
         "Vruchten",
         "Pelzen",
         "Snoepgoed"
@@ -153,7 +153,7 @@
     {
       "id": "cp-mxqd3v4j-wib9",
       "title": "Spelende honden",
-      "exercise": "Dit is al het 3e standbeeld in 15 jaar tijd. \n\nOp deze plek stonden ook al \"Dansende Stier\" en \"Beer met Jong\", maar deze bronzen beelden zijn los gemonteerd en gestolen. \n\nDeze versie is gekozen op zijn \"vandaal bestendigheid\".",
+      "exercise": "Dit is al het 3e standbeeld in 15 jaar tijd. \n\nOp deze plek stonden ook al \"Dansende Stier\" en \"Beer met Jong\", maar deze bronzen beelden zijn los gemonteerd en gestolen. \n\nDeze versie is gekozen op zijn \"vandaalbestendigheid\".",
       "exerciseType": "text",
       "lat": 51.874666,
       "lng": 5.408685,

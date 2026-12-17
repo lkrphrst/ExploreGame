@@ -508,58 +508,191 @@ body {
   white-space: pre-wrap;
 }
 
-/* Completion Screen */
+/* Completion Screen (Step 1.5 — Solid Forest Green Modal + Polaroid Carousel) */
 .complete-card {
   text-align: center;
+  padding: 26px 22px 22px;
+  max-width: 440px;
+  background: #15803d;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
-.complete-icon {
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  background: #dcfce7;
-  color: var(--success);
+.complete-brand-row {
+  margin-bottom: 8px;
+}
+
+.complete-card .brand-kicker {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.complete-team-title {
+  margin: 0 0 12px;
+  font-size: 1.65rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+
+.complete-score-hero {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 14px;
+  gap: 7px;
+  padding: 10px 24px;
+  margin-bottom: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: none;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2);
 }
 
-.complete-list {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 20px;
-  text-align: left;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
+.complete-score-number,
+.complete-score-unit {
+  font-family: inherit;
+  font-size: 1.65rem;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  color: #15803d;
+  font-variant-numeric: tabular-nums;
 }
 
-.complete-list li {
+.complete-meta-line {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
+  justify-content: center;
+  gap: 7px;
+  flex-wrap: wrap;
   font-size: 0.88rem;
-  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  margin-bottom: 12px;
 }
 
-.complete-list li:last-child {
-  border-bottom: none;
+.meta-sep {
+  opacity: 0.55;
 }
 
-.check-dot {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #dcfce7;
-  color: var(--success);
-  font-weight: 800;
-  font-size: 0.72rem;
-  display: inline-flex;
+.complete-message {
+  margin: 0 0 18px;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: pre-wrap;
+}
+
+.complete-carousel-wrap {
+  margin: 0 -22px 20px;
+}
+
+.complete-carousel-track {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 26px 14px;
+  scrollbar-width: none;
+}
+
+.complete-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.complete-carousel-track.single-photo {
+  justify-content: center;
+}
+
+.polaroid-slide {
+  flex: 0 0 74%;
+  max-width: 260px;
+  scroll-snap-align: center;
+  background: #ffffff;
+  border-radius: 6px;
+  padding: 10px 10px 30px;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.14), 0 1px 4px rgba(15, 23, 42, 0.08);
+  border: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transition: transform 0.2s ease;
+}
+
+.polaroid-slide:nth-child(odd) {
+  transform: rotate(-1.4deg);
+}
+
+.polaroid-slide:nth-child(even) {
+  transform: rotate(1.4deg);
+}
+
+.polaroid-photo-frame {
+  width: 100%;
+  aspect-ratio: 4 / 4;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+
+.polaroid-photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.complete-carousel-dots {
+  display: flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.carousel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+  transition: background-color 0.2s ease;
+}
+
+.carousel-dot.active {
+  background: #ffffff;
+}
+
+.complete-actions {
+  gap: 10px;
+}
+
+.complete-card .btn-share-hero {
+  padding: 15px 20px;
+  font-size: 1rem;
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
+}
+
+.complete-card .btn-share-hero:hover {
+  background: #f1f5f9;
+}
+
+.complete-card .btn-ghost {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.complete-card .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+
+.complete-close-note {
+  margin: 14px 0 0;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.74);
+  line-height: 1.4;
 }
 
 /* Buttons */

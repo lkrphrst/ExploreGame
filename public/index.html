@@ -145,7 +145,7 @@
         </div>
 
         <div class="start-top-row">
-          <span class="brand-kicker">AdEvents</span>
+          <span class="brand-kicker">GPS Game</span>
           <button id="btn-fullscreen-start" class="icon-btn icon-btn-subtle hidden" title="Volledig scherm" aria-label="Volledig scherm">
             <svg class="icon-expand" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M8 3H5a2 2 0 0 0-2 2v3" />
@@ -308,26 +308,50 @@
     <!-- Route voltooid scherm -->
     <div id="screen-complete" class="overlay-screen hidden">
       <div class="card modal-card complete-card">
-        <div class="complete-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="20 6 9 17 4 12" />
-          </svg>
+        <div class="complete-brand-row">
+          <span class="brand-kicker">GPS Game</span>
         </div>
-        <h1 class="screen-title">Route voltooid! 🎉</h1>
-        <div id="complete-score-banner" class="complete-score-banner">
-          <span aria-hidden="true">🏆</span>
-          <span id="complete-score-text">Eindscore: 0 punten</span>
+
+        <h1 id="complete-team-name" class="screen-title complete-team-title">Route voltooid!</h1>
+
+        <div class="complete-score-hero" aria-live="polite">
+          <span id="complete-score-number" class="complete-score-number">0</span>
+          <span class="complete-score-unit">punten</span>
         </div>
-        <p id="complete-message" class="screen-desc"></p>
-        <ul id="complete-list" class="complete-list"></ul>
-        <div class="action-stack">
-          <button id="btn-play-again" class="btn btn-primary btn-lg btn-block hidden" type="button">
+
+        <div id="complete-meta-line" class="complete-meta-line">
+          <span id="complete-route-name"></span>
+          <span id="complete-duration-sep" class="meta-sep hidden" aria-hidden="true">·</span>
+          <span id="complete-duration-text" class="hidden"></span>
+        </div>
+
+        <p id="complete-message" class="complete-message"></p>
+
+        <!-- Polaroid foto-carrousel (alleen zichtbaar als er foto's zijn gemaakt) -->
+        <div id="complete-carousel-wrap" class="complete-carousel-wrap hidden">
+          <div id="complete-carousel-track" class="complete-carousel-track" aria-label="Gemaakte foto's"></div>
+          <div id="complete-carousel-dots" class="complete-carousel-dots" aria-hidden="true"></div>
+        </div>
+
+        <div class="action-stack complete-actions">
+          <button id="btn-share-collage" class="btn btn-primary btn-lg btn-block btn-share-hero" type="button">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+              <polyline points="16 6 12 2 8 6" />
+              <line x1="12" y1="2" x2="12" y2="15" />
+            </svg>
+            <span id="btn-share-collage-label">Deel resultaat</span>
+          </button>
+
+          <button id="btn-play-again" class="btn btn-ghost btn-block hidden" type="button">
             Opnieuw spelen
           </button>
           <button id="btn-choose-other-route" class="btn btn-ghost btn-block hidden" type="button">
             Andere route kiezen
           </button>
         </div>
+
+        <p class="complete-close-note">Je kunt deze pagina nu gerust sluiten.</p>
       </div>
     </div>
   </div>

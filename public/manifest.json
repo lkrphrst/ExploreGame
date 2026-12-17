@@ -1,6 +1,6 @@
 {
-  "name": "AdEvents GPS Ontdekkingstocht",
-  "short_name": "AdEvents",
+  "name": "GPS Game",
+  "short_name": "GPS Game",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f8fafc",
