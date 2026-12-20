@@ -207,15 +207,6 @@ body {
   justify-content: space-between;
 }
 
-.default-badge {
-  font-size: 0.7rem;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: #dbeafe;
-  color: #1d4ed8;
-}
-
 .checkbox-row {
   display: flex;
   align-items: center;
@@ -303,11 +294,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.cp-coords {
-  font-size: 0.74rem;
-  color: var(--muted);
 }
 
 .cp-order-btns {
@@ -999,12 +985,6 @@ textarea:focus {
 }
 
 /* Publish Status & Route Health Coach */
-.status-badges-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .publish-badge {
   font-size: 0.7rem;
   font-weight: 700;

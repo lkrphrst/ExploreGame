@@ -1,3 +1,11 @@
+import {
+  EXERCISE_MINUTES,
+  STREET_FACTOR,
+  WALK_SPEED_KMH,
+  escapeHtml,
+  haversineMeters,
+} from "/js/geo.js";
+
 (() => {
   "use strict";
 
@@ -179,28 +187,6 @@
 
   function generateId() {
     return `cp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  }
-
-  function escapeHtml(str) {
-    return String(str)
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function haversineMeters(lat1, lng1, lat2, lng2) {
-    const R = 6371000;
-    const toRad = (deg) => (deg * Math.PI) / 180;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(toRad(lat1)) *
-        Math.cos(toRad(lat2)) *
-        Math.sin(dLng / 2) *
-        Math.sin(dLng / 2);
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
   function formatDurationMinutes(totalMinutes) {
@@ -669,16 +655,6 @@
   }
 
   // --- Rendering Sidebar ---
-
-  const STREET_FACTOR = 1.25;
-  const WALK_SPEED_KMH = 3.5;
-  const EXERCISE_MINUTES = {
-    text: 2.5,
-    multiple_choice: 3.5,
-    picture: 5.0,
-    audio: 4.5,
-    location: 6.5,
-  };
 
   function renderPublishState() {
     const isPub = Boolean(state.route.published);
@@ -1503,16 +1479,6 @@
     const cp = state.route.checkpoints[state.selectedIndex];
     if (!cp) return;
     cp.exerciseType = els.cpExerciseType.value;
-    if (cp.exerciseType === "audio") {
-      if (cp.audioValidationMode !== "sound" && cp.audioValidationMode !== "speech") {
-        cp.audioValidationMode = "sound";
-      }
-      const secs = Math.round(Number(cp.minSoundSeconds));
-      cp.minSoundSeconds = Number.isFinite(secs) ? Math.max(1, Math.min(30, secs)) : 3;
-      if (!Array.isArray(cp.acceptedKeywords)) {
-        cp.acceptedKeywords = [];
-      }
-    }
 
     if (cp.exerciseType === "location") {
       if (!cp.mediaUrl) cp.mediaType = "none";
