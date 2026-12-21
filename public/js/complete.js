@@ -5,7 +5,7 @@ import {
 } from "./collage.js";
 import { formatPlayDuration } from "./geo.js";
 import {
-  currentRouteId,
+  currentStorageRouteId,
   els,
   isDemoMode,
   pinnedRouteId,
@@ -149,7 +149,7 @@ export async function showCompleteScreen({ teardown } = {}) {
   );
   els.screenComplete.classList.remove("hidden");
 
-  const stored = await loadAllRoutePhotosFromDb(currentRouteId());
+  const stored = await loadAllRoutePhotosFromDb(currentStorageRouteId());
   if (els.screenComplete.classList.contains("hidden")) return;
 
   state.completePhotos = stored.map((rec) => ({

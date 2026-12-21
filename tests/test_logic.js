@@ -46,7 +46,7 @@ if (geoSrc && mediaSrc && collageSrc) {
     stripExports(mediaSrc) +
     "\n" +
     stripExports(collageSrc) +
-    "\nreturn { haversineMeters, getTemperatureScale, calculateExercisePoints, normalizeDutchAnswer, matchesAcceptedKeywords, getPolaroidLayoutSlots, formatPlayDuration, formatDistance, formatClock, latLngToWorldPixel };";
+    "\nreturn { haversineMeters, getTemperatureScale, calculateExercisePoints, normalizeDutchAnswer, matchesAcceptedKeywords, getPolaroidLayoutSlots, formatPlayDuration, formatDistance, formatClock, latLngToWorldPixel, applyRouteDirection };";
   helpers = new Function(combined)();
   print("Mode: ES Modules (public/js/geo.js, media.js, collage.js)");
 } else {
@@ -194,5 +194,13 @@ for (let n = 1; n <= 6; n++) {
     assert(s.cy - bh >= 430 && s.cy + bh <= 1670, "Polaroid Y within stage bounds for n=" + n);
   });
 }
+
+// --- 7. Reverse route direction ---
+const origStops = [{ id: "a" }, { id: "b" }, { id: "c" }];
+const fwdStops = helpers.applyRouteDirection(origStops, false);
+const revStops = helpers.applyRouteDirection(origStops, true);
+assert(fwdStops.map((s) => s.id).join(",") === "a,b,c", "Forward route preserves order");
+assert(revStops.map((s) => s.id).join(",") === "c,b,a", "Reverse route starts at last stop");
+assert(origStops.map((s) => s.id).join(",") === "a,b,c", "applyRouteDirection does not mutate original array");
 
 print("ALL FRONTEND LOGIC TESTS PASSED");

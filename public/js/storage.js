@@ -13,7 +13,7 @@ function storageKeyFor(routeId) {
   return `${STORAGE_PREFIX}${routeId || "default"}`;
 }
 
-export function loadProgress(route, fallbackRouteId = "") {
+export function loadProgress(route, storageRouteId = "") {
   const empty = {
     currentIndex: 0,
     completed: false,
@@ -23,7 +23,7 @@ export function loadProgress(route, fallbackRouteId = "") {
     completedAt: null,
   };
   try {
-    const raw = localStorage.getItem(storageKeyFor((route && route.id) || fallbackRouteId));
+    const raw = localStorage.getItem(storageKeyFor(storageRouteId || (route && route.id)));
     if (!raw) return empty;
     const parsed = JSON.parse(raw);
     if (parsed.signature !== routeSignature(route)) return empty;
@@ -46,11 +46,11 @@ export function loadProgress(route, fallbackRouteId = "") {
   }
 }
 
-export function saveProgress(route, fallbackRouteId, progress) {
+export function saveProgress(route, storageRouteId, progress) {
   if (!route) return;
   try {
     localStorage.setItem(
-      storageKeyFor(route.id || fallbackRouteId),
+      storageKeyFor(storageRouteId || route.id),
       JSON.stringify({
         signature: routeSignature(route),
         currentIndex: progress.currentIndex,

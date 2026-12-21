@@ -8,7 +8,7 @@ import { evaluateDriftFailsafes, syncDemoButtons } from "../gps.js";
 import { downscaleImageSourceToJpegBlob } from "../media.js";
 import {
   currentCheckpoint,
-  currentRouteId,
+  currentStorageRouteId,
   els,
   lockPendingExercisePoints,
   state,
@@ -67,7 +67,7 @@ async function acceptCapturedPhotoBlob(blob, ctx) {
   lockPendingExercisePoints(cp);
   ctx.setExerciseFeedback("Foto vastgelegd!", "success");
 
-  await savePhotoToDb(currentRouteId(), cp, state.currentIndex, blob);
+  await savePhotoToDb(currentStorageRouteId(), cp, state.currentIndex, blob);
   renderPictureChallengeUI(ctx);
   ctx.updateCompleteButtonState();
 }

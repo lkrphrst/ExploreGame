@@ -4,6 +4,7 @@ import { fitTargetAndUser } from "../map.js";
 import {
   currentCheckpoint,
   currentRouteId,
+  currentStorageRouteId,
   els,
   lockPendingExercisePoints,
   persistProgress,
@@ -264,7 +265,7 @@ export function openExerciseModal(forceReset = false) {
       renderPictureChallengeUI(challengeCtx);
       if (isFreshOpen && !state.exercise.photoObjectUrl) {
         const expectedIndex = state.currentIndex;
-        loadPhotoFromDb(currentRouteId(), target.id).then((stored) => {
+        loadPhotoFromDb(currentStorageRouteId(), target.id).then((stored) => {
           if (
             !stored ||
             !stored.blob ||

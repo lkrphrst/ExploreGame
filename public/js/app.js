@@ -15,6 +15,7 @@ import {
   syncCarouselActiveDot,
 } from "./complete.js";
 import {
+  applyRouteDirection,
   computeRouteStats,
   formatDistance,
   formatDurationDutch,
@@ -46,9 +47,10 @@ import {
 import {
   START_PROXIMITY_WARN_METERS,
   currentCheckpoint,
-  currentRouteId,
+  currentStorageRouteId,
   els,
   isDemoMode,
+  isReverseMode,
   persistProgress,
   pinnedRouteId,
   state,
@@ -128,7 +130,7 @@ function returnToStartScreen() {
 
 function restartRoute() {
   if (!isDemoMode) return;
-  const rid = currentRouteId();
+  const rid = currentStorageRouteId();
   clearProgress(rid);
   clearRoutePhotosFromDb(rid);
   revokeCompletePhotoUrls();
@@ -236,7 +238,9 @@ async function loadSelectedRoute(routeId, options = { showCompleteIfDone: true }
   try {
     const res = await fetch(`/api/route${query}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    state.route = await res.json();
+    const loadedRoute = await res.json();
+    loadedRoute.checkpoints = applyRouteDirection(loadedRoute.checkpoints, isReverseMode);
+    state.route = loadedRoute;
     state.routeId = state.route.id || routeId;
   } catch {
     els.startTitle.textContent = "Route laden mislukt";
@@ -265,7 +269,7 @@ async function loadSelectedRoute(routeId, options = { showCompleteIfDone: true }
   if (!getMap()) initMap(checkpoints[0].lat, checkpoints[0].lng, { onDemoMapClick: demoClickHandler });
   else setMapView(checkpoints[0].lat, checkpoints[0].lng, 15);
 
-  const saved = loadProgress(state.route, state.routeId);
+  const saved = loadProgress(state.route, currentStorageRouteId());
   state.currentIndex = saved.currentIndex;
   state.completed = saved.completed;
   state.score = saved.score;

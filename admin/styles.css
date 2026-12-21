@@ -249,6 +249,7 @@ body {
 }
 
 .cp-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -256,8 +257,13 @@ body {
   border: 1px solid var(--border);
   border-radius: 10px;
   background: #f8fafc;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  cursor: grab;
+  user-select: none;
+  transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.cp-item:active {
+  cursor: grabbing;
 }
 
 .cp-item:hover {
@@ -267,6 +273,33 @@ body {
 .cp-item.selected {
   border-color: var(--primary);
   background: #eff6ff;
+}
+
+.cp-item.dragging {
+  opacity: 0.42;
+  border-style: dashed;
+}
+
+.cp-item.drag-over-before {
+  box-shadow: 0 -3px 0 0 var(--primary);
+}
+
+.cp-item.drag-over-after {
+  box-shadow: 0 3px 0 0 var(--primary);
+}
+
+.cp-drag-handle {
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: color 0.15s ease;
+}
+
+.cp-item:hover .cp-drag-handle,
+.cp-item.selected .cp-drag-handle {
+  color: #475569;
 }
 
 .cp-num {
@@ -294,11 +327,6 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.cp-order-btns {
-  display: flex;
-  gap: 4px;
 }
 
 .mini-btn {

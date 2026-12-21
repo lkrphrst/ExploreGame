@@ -9,6 +9,9 @@ export const HEADING_SMOOTHING_ALPHA = 0.25;
 
 const urlParams = new URLSearchParams(window.location.search);
 export const isDemoMode = urlParams.get("demo") === "1";
+export const isReverseMode = ["1", "true"].includes(
+  (urlParams.get("reverse") || "").trim().toLowerCase()
+);
 export const pinnedRouteId = (urlParams.get("route") || "").trim();
 export const sessionToken = (urlParams.get("session") || "").trim();
 
@@ -177,13 +180,18 @@ export function currentRouteId() {
   return (state.route && state.route.id) || state.routeId || "default";
 }
 
+export function currentStorageRouteId() {
+  const base = currentRouteId();
+  return isReverseMode ? `${base}:reverse` : base;
+}
+
 export function currentCheckpoint() {
   if (!state.route || !state.route.checkpoints.length) return null;
   return state.route.checkpoints[state.currentIndex] || null;
 }
 
 export function persistProgress() {
-  saveProgress(state.route, state.routeId, {
+  saveProgress(state.route, currentStorageRouteId(), {
     currentIndex: state.currentIndex,
     completed: state.completed,
     score: state.score,

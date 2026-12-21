@@ -181,3 +181,8 @@ export function latLngToWorldPixel(lat, lng, zoom) {
   const y = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * scale;
   return { x, y };
 }
+
+export function applyRouteDirection(checkpoints, reverse = false) {
+  const list = Array.isArray(checkpoints) ? checkpoints.slice() : [];
+  return reverse ? list.reverse() : list;
+}

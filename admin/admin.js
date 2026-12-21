@@ -59,6 +59,7 @@ import {
   let markersLayer = null;
   let routePolyline = null;
   let toastTimer = null;
+  let draggedCheckpointIndex = -1;
 
   const els = {
     loginScreen: document.getElementById("login-screen"),
@@ -420,7 +421,7 @@ import {
       checkpoints: [
         {
           id: generateId(),
-          title: "Punt 1",
+          title: "Nieuw Punt",
           exercise: "Welkom! Voer deze opdracht uit en tik op Voltooien voor het volgende punt.",
           exerciseType: "text",
           lat: Number(center.lat.toFixed(6)),
@@ -907,6 +908,12 @@ import {
     renderMap();
   }
 
+  function clearDragIndicators() {
+    els.checkpointList
+      .querySelectorAll(".cp-item.dragging, .cp-item.drag-over-before, .cp-item.drag-over-after")
+      .forEach((el) => el.classList.remove("dragging", "drag-over-before", "drag-over-after"));
+  }
+
   function renderCheckpointList() {
     const cps = state.route.checkpoints;
     els.checkpointCount.textContent = String(cps.length);
@@ -921,30 +928,84 @@ import {
         : "";
       const item = document.createElement("div");
       item.className = `cp-item ${index === state.selectedIndex ? "selected" : ""}`;
+      item.draggable = cps.length > 1;
+      item.dataset.index = String(index);
       item.innerHTML = `
+        <span class="cp-drag-handle" title="Drag to reorder" aria-hidden="true">
+          <svg viewBox="0 0 12 18" width="10" height="15" fill="currentColor">
+            <circle cx="3" cy="3" r="1.4" />
+            <circle cx="9" cy="3" r="1.4" />
+            <circle cx="3" cy="9" r="1.4" />
+            <circle cx="9" cy="9" r="1.4" />
+            <circle cx="3" cy="15" r="1.4" />
+            <circle cx="9" cy="15" r="1.4" />
+          </svg>
+        </span>
         <span class="cp-num">${index + 1}</span>
         <div class="cp-info">
-          <div class="cp-name">${escapeHtml(cp.title || `Stop ${index + 1}`)}</div>
+          <div class="cp-name">${escapeHtml(cp.title || "Nieuw Punt")}</div>
           <div class="cp-meta-badges">
             <span class="cp-type-tag">${escapeHtml(typeLabel)}</span>
             <span class="cp-type-tag">${cp.radius}m</span>
             ${timedTag}
           </div>
         </div>
-        <div class="cp-order-btns">
-          <button class="mini-btn" data-action="up" title="Move up" ${index === 0 ? "disabled" : ""}>&uarr;</button>
-          <button class="mini-btn" data-action="down" title="Move down" ${index === cps.length - 1 ? "disabled" : ""}>&darr;</button>
-        </div>
       `;
 
-      item.addEventListener("click", (e) => {
-        const actionBtn = e.target.closest("button[data-action]");
-        if (actionBtn) {
-          e.stopPropagation();
-          moveCheckpoint(index, actionBtn.dataset.action === "up" ? -1 : 1);
+      item.addEventListener("click", () => {
+        selectCheckpoint(index, true);
+      });
+
+      item.addEventListener("dragstart", (e) => {
+        draggedCheckpointIndex = index;
+        item.classList.add("dragging");
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", String(index));
+        }
+      });
+
+      item.addEventListener("dragover", (e) => {
+        if (draggedCheckpointIndex < 0 || draggedCheckpointIndex === index) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        const rect = item.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        els.checkpointList
+          .querySelectorAll(".cp-item.drag-over-before, .cp-item.drag-over-after")
+          .forEach((el) => {
+            if (el !== item) el.classList.remove("drag-over-before", "drag-over-after");
+          });
+        item.classList.toggle("drag-over-before", !isAfter);
+        item.classList.toggle("drag-over-after", isAfter);
+      });
+
+      item.addEventListener("dragleave", (e) => {
+        if (!item.contains(e.relatedTarget)) {
+          item.classList.remove("drag-over-before", "drag-over-after");
+        }
+      });
+
+      item.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const fromIndex = draggedCheckpointIndex;
+        if (fromIndex < 0 || fromIndex === index) {
+          clearDragIndicators();
+          draggedCheckpointIndex = -1;
           return;
         }
-        selectCheckpoint(index, true);
+        const rect = item.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        let toIndex = isAfter ? index + 1 : index;
+        if (fromIndex < toIndex) toIndex -= 1;
+        clearDragIndicators();
+        draggedCheckpointIndex = -1;
+        reorderCheckpoint(fromIndex, toIndex);
+      });
+
+      item.addEventListener("dragend", () => {
+        clearDragIndicators();
+        draggedCheckpointIndex = -1;
       });
 
       els.checkpointList.appendChild(item);
@@ -1243,11 +1304,10 @@ import {
   }
 
   function addCheckpointAt(lat, lng) {
-    const nextNum = state.route.checkpoints.length + 1;
     state.route.checkpoints.push({
       id: generateId(),
-      title: `Punt ${nextNum}`,
-      exercise: `Je hebt punt ${nextNum} bereikt. Voltooi deze opdracht om verder te gaan.`,
+      title: "Nieuw Punt",
+      exercise: "Je hebt dit punt bereikt. Voltooi deze opdracht om verder te gaan.",
       exerciseType: "text",
       lat: Number(lat.toFixed(6)),
       lng: Number(lng.toFixed(6)),
@@ -1264,16 +1324,28 @@ import {
     els.cpTitle.select();
   }
 
-  function moveCheckpoint(index, delta) {
-    const targetIndex = index + delta;
+  function reorderCheckpoint(fromIndex, toIndex) {
     const cps = state.route.checkpoints;
-    if (targetIndex < 0 || targetIndex >= cps.length) return;
-    [cps[index], cps[targetIndex]] = [cps[targetIndex], cps[index]];
-    if (state.selectedIndex === index) {
-      state.selectedIndex = targetIndex;
-    } else if (state.selectedIndex === targetIndex) {
-      state.selectedIndex = index;
+    if (
+      fromIndex < 0 ||
+      fromIndex >= cps.length ||
+      toIndex < 0 ||
+      toIndex >= cps.length ||
+      fromIndex === toIndex
+    ) {
+      return;
     }
+    const [moved] = cps.splice(fromIndex, 1);
+    cps.splice(toIndex, 0, moved);
+
+    if (state.selectedIndex === fromIndex) {
+      state.selectedIndex = toIndex;
+    } else if (fromIndex < state.selectedIndex && toIndex >= state.selectedIndex) {
+      state.selectedIndex -= 1;
+    } else if (fromIndex > state.selectedIndex && toIndex <= state.selectedIndex) {
+      state.selectedIndex += 1;
+    }
+
     setDirty(true);
     renderAll();
   }
@@ -1362,7 +1434,7 @@ import {
     try {
       var pageParams = new URLSearchParams(window.location.search);
       var target = new URL(frame.src);
-      ["route", "demo", "session"].forEach(function(k) {
+      ["route", "demo", "session", "reverse"].forEach(function(k) {
         if (pageParams.has(k)) target.searchParams.set(k, pageParams.get(k));
       });
       if (target.toString() !== frame.src) frame.src = target.toString();
